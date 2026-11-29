@@ -31,7 +31,7 @@ interface ReviewFormSectionProps {
   onRetakeScreenshot: () => void
   onSubmit: (
     draft: CaptureSubmissionDraft,
-    options?: CaptureReviewSubmitOptions
+    prepareOptions?: () => Promise<CaptureReviewSubmitOptions | undefined>
   ) => Promise<void>
 }
 
@@ -163,22 +163,21 @@ export function ReviewFormSection({
 
   const form = useReviewForm({
     initialDraft: state.reviewDraft,
-    onSubmit: async (draft) => {
-      let submitOptions: CaptureReviewSubmitOptions | undefined
-
-      if (state.media?.captureType === "screenshot" && annotations.length > 0) {
-        const screenshotBlobOverride = await createAnnotatedScreenshotBlob({
-          annotations,
-          imageUrl: state.media.objectUrl,
-          sourceType: state.media.blob.type,
-        })
-
-        submitOptions = screenshotBlobOverride
-          ? { screenshotBlobOverride }
-          : undefined
+    onSubmit: (draft) => {
+      const media = state.media
+      if (media?.captureType !== "screenshot" || annotations.length === 0) {
+        return onSubmit(draft)
       }
 
-      onSubmit(draft, submitOptions)
+      // Drawn as part of sending, so that if it fails the reporter is told.
+      return onSubmit(draft, async () => {
+        const screenshotBlobOverride = await createAnnotatedScreenshotBlob({
+          annotations,
+          imageUrl: media.objectUrl,
+          sourceType: media.blob.type,
+        })
+        return screenshotBlobOverride ? { screenshotBlobOverride } : undefined
+      })
     },
   })
 

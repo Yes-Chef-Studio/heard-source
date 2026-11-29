@@ -13,6 +13,16 @@ Live at **https://heard.yeschef-dev.fyi**.
 Containers run in Eastern North America (`ENAM`) to sit next to the database. The App
 container sleeps after 30 quiet minutes and wakes on the next request in a few seconds.
 
+## The widget on client sites
+
+`/widget.js` is a small loader served from Cloudflare's edge. It checks the site, shows the tab, and
+downloads the rest (`/widget/app.<hash>.js`) when someone reaches for the tab. Neither file needs
+the App container. A visitor may keep the loader for five minutes after a deploy or a rollback.
+
+The site check is cached at the edge for ten minutes (`src/site-check-cache.ts`). After changing a
+key's allowed sites, load the page once, wait two minutes, then load it again. Submissions always use the
+current list.
+
 ## Deploying
 
 Merging to `main` deploys automatically: the **Heard** checks run, then **Deploy to Cloudflare**
@@ -42,4 +52,4 @@ Sign-up is off. Add people from a machine with the repo, pointing at the product
 
 ## Checking locally
 
-    npm ci && npm run check     # type-check and a dry-run deploy (no Docker needed)
+    npm ci && npm test && npm run check     # type-check and a dry-run deploy (no Docker needed)

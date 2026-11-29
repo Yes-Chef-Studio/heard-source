@@ -1,9 +1,12 @@
 // Routes heard.yeschef-dev.fyi to the containers.
 //   /api/*, /rpc/*, /api-reference/*  -> App container, port 3000 (API)
-//   everything else                    -> App container, port 3001 (dashboard, share pages, widget.js)
+//   /widget.js, /widget/*              -> static assets, at the edge (see wrangler.jsonc)
+//   /api/embed/site-check              -> the edge cache, then the API (site-check-cache.ts)
+//   everything else                    -> App container, port 3001 (dashboard, share pages)
 // The renderer has no public route: the API reaches it at http://renderer.internal, which the App
 // container's outbound handler sends straight to the Renderer container.
 import { Container, getContainer, switchPort } from "@cloudflare/containers"
+import { answerSiteCheck, SITE_CHECK_PATH } from "./site-check-cache"
 
 // Needed for the outbound handler that routes renderer.internal to the Renderer container.
 export { ContainerProxy } from "@cloudflare/containers"
@@ -94,13 +97,33 @@ export class Renderer extends Container<Env> {
 }
 
 export default {
-  fetch(request: Request, env: Env): Promise<Response> {
+  fetch(
+    request: Request,
+    env: Env,
+    ctx: ExecutionContext
+  ): Promise<Response> | Response {
     const { pathname } = new URL(request.url)
+    // Files that exist were served before the Worker ran. Don't wake the container for one that
+    // doesn't: an outdated loader asking for its old version, which it knows how to handle.
+    if (pathname.startsWith("/widget/")) {
+      return new Response("Not found", {
+        headers: { "cache-control": "no-store" },
+        status: 404,
+      })
+    }
     // A single App instance, created in Eastern North America next to the database.
     const app = env.APP.get(env.APP.idFromName("main"), {
       locationHint: "enam",
     })
     const port = API_PATH.test(pathname) ? API_PORT : WEB_PORT
-    return app.fetch(switchPort(request, port))
+    const forward = () => app.fetch(switchPort(request, port))
+    if (pathname === SITE_CHECK_PATH) {
+      return answerSiteCheck(request, {
+        cache: caches.default,
+        forward,
+        waitUntil: (work) => ctx.waitUntil(work),
+      })
+    }
+    return forward()
   },
 } satisfies ExportedHandler<Env>

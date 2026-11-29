@@ -61,3 +61,4 @@ dev-dist
 
 # Built widget, copied at build time (scripts/copy-widget.mjs)
 /public/widget.js
+/public/widget/

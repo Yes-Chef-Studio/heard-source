@@ -84,6 +84,7 @@ export const sdkTestState = {
   uiScreenshotFailures: 0,
   launcherLoading: [] as boolean[],
   launcherUnmounts: 0,
+  launcherFailures: 0,
   uiMounts: [] as UiMount[],
   uiHidden: [] as boolean[],
   uiOpenChooserCalls: 0,
@@ -132,6 +133,9 @@ mock.module(MOUNT_CAPTURE_LAUNCHER_PATH, () => ({
     return {
       setLoading: (loading: boolean) => {
         sdkTestState.launcherLoading.push(loading)
+      },
+      setFailed: () => {
+        sdkTestState.launcherFailures += 1
       },
       unmount: () => {
         sdkTestState.launcherUnmounts += 1
@@ -357,6 +361,7 @@ export function resetSdkTestState(): void {
   heldSnapshots = []
   sdkTestState.launcherLoading = []
   sdkTestState.launcherUnmounts = 0
+  sdkTestState.launcherFailures = 0
   sdkTestState.uiMounts = []
   sdkTestState.uiHidden = []
   sdkTestState.uiOpenChooserCalls = 0

@@ -79,7 +79,7 @@ jobs:
               insert into organization (id, name, slug, created_at) values ('org_ci', 'CI', 'ci', now());
               insert into capture_public_key (id, organization_id, key, label, allowed_origins)
                 values ('key_ci', 'org_ci', 'crk_ci_smoke_000000000000', 'CI staging',
-                        ARRAY['https://staging-site.webflow.io']);"
+                        ARRAY['https://staging-site.webflow.io', 'http://submit-site.test']);"
 
       - uses: actions/setup-node@v4
         with:
@@ -97,6 +97,24 @@ jobs:
         run: >
           node smoke.mjs --api http://localhost:3000 --web http://localhost:3001
           --key crk_ci_smoke_000000000000 --origin https://staging-site.webflow.io
+
+      - name: Widget loader and embed snippets
+        working-directory: spike/capture
+        run: node loader-e2e.mjs --web http://localhost:3001
+
+      # A ticket counts as received once it is in the database with its screenshot stored.
+      - name: A report sent from a client site arrives
+        run: |
+          TITLE="CI ticket $GITHUB_RUN_ID"
+          (cd ../spike/capture && node submit-e2e.mjs --api http://localhost:3000 --web http://localhost:3001 \
+            --storage http://localhost:9000 --key crk_ci_smoke_000000000000 --site http://submit-site.test --title "$TITLE")
+          row=$(docker compose -f docker-compose.heard.yml --env-file deploy/heard.env exec -T postgres \
+            psql -v ON_ERROR_STOP=1 -U heard -d heard -At -c "
+              select count(*), min(reporter_name), min(reporter_email), min(description), min(priority),
+                min(url), bool_and(capture_uploaded_at is not null and capture_size_bytes > 1000)
+              from bug_report where title = '$TITLE' and submission_status = 'ready' and capture_public_key_id = 'key_ci'")
+          echo "$row"
+          [ "$row" = "1|CI Reporter|ci&co@example.com|Sent by submit-e2e.mjs|high|http://submit-site.test/|t" ]
 
       - name: Renderer isolation (no route to Postgres)
         run: |

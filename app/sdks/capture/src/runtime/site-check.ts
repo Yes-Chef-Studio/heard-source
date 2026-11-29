@@ -5,7 +5,7 @@ import type { CaptureRuntimeConfig } from "../types"
 // the widget off the live site. Fails closed: if the check can't complete, the widget stays hidden
 // (submissions would be rejected server-side anyway). The answer also carries the project's tab
 // colour, so the launcher can be painted before it appears.
-interface SiteVerdict {
+export interface SiteVerdict {
   allowed: boolean
   color: string | null
 }
@@ -41,6 +41,30 @@ export function checkSite(config: CaptureRuntimeConfig): Promise<SiteVerdict> {
     cache.set(cacheKey, pending)
   }
   return pending
+}
+
+// The site check already made (or under way) for this config, if any.
+export function getSiteCheck(
+  config: CaptureRuntimeConfig
+): Promise<SiteVerdict> | null {
+  return cache.get(cacheKeyFor(config)) ?? null
+}
+
+// Takes over a site check made by another copy of this module (the script-tag loader's).
+export function primeSiteCheck(
+  config: CaptureRuntimeConfig,
+  verdict: Promise<SiteVerdict>
+): void {
+  const cacheKey = cacheKeyFor(config)
+  if (cache.has(cacheKey)) return
+  cache.set(
+    cacheKey,
+    verdict.then((answer) => {
+      if (answer.allowed) colors.set(cacheKey, answer.color)
+      else cache.delete(cacheKey)
+      return answer
+    })
+  )
 }
 
 export function isSiteAllowed(config: CaptureRuntimeConfig): Promise<boolean> {

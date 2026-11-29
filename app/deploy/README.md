@@ -30,7 +30,7 @@ Sizing: the renderer is the heavy part. A render takes 0.4–4 s (measured on a 
 
 ## Restricting the widget to staging
 
-Each capture key has a list of allowed sites (Settings → Public keys). The widget asks the API before it shows itself, and stays hidden on any site that isn't listed. So the same script tag can be published to staging and production (as Webflow site-wide custom code does), and clients only see it on staging. Submissions are also checked server-side on every request. A change to the list takes up to a minute to apply.
+Each capture key has a list of allowed sites (Settings → Public keys). The widget asks the API before it shows itself, and stays hidden on any site that isn't listed. So the same script tag can be published to staging and production (as Webflow site-wide custom code does), and clients only see it on staging. Submissions are also checked server-side on every request. A change to the list takes up to a minute to apply (on Cloudflare, see `cloudflare/README.md`).
 
 ## CI
 

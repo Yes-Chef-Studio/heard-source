@@ -1,3 +1,4 @@
+import { bundledWidget } from "./runtime/bundled-widget"
 import { LazyCaptureSdkRuntime } from "./runtime/lazy-capture-runtime"
 import type {
   CaptureInitOptions,
@@ -22,7 +23,10 @@ export type {
   CaptureType,
 } from "./types"
 
-const runtime = new LazyCaptureSdkRuntime()
+const runtime = new LazyCaptureSdkRuntime({
+  load: () => Promise.resolve(bundledWidget),
+  peek: () => bundledWidget,
+})
 
 export function init(options: CaptureInitOptions): CaptureRuntimeController {
   return runtime.init(options)

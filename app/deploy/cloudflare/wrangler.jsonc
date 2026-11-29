@@ -13,6 +13,10 @@
   "routes": [{ "pattern": "heard.yeschef-dev.fyi", "custom_domain": true }],
   "observability": { "enabled": true },
 
+  // The widget's script files. Served from Cloudflare's edge without running the Worker, so client
+  // sites never wait for the App container. Filled by `npm run assets`; headers in assets/_headers.
+  "assets": { "directory": "./assets" },
+
   "vars": {
     "HEARD_URL": "https://heard.yeschef-dev.fyi",
     "STORAGE_BUCKET": "heard",

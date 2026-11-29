@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto"
 import { spawn } from "node:child_process"
 import { watch } from "node:fs"
 import {
@@ -10,11 +11,16 @@ import {
 } from "node:fs/promises"
 import { extname, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
+import { gzipSync } from "node:zlib"
 import tailwind from "@tailwindcss/postcss"
 import postcss from "postcss"
 
 const CAPTURE_WIDGET_CSS_PLACEHOLDER = "__CRIKKET_CAPTURE_WIDGET_CSS__"
 const CAPTURE_LAUNCHER_CSS_PLACEHOLDER = "__CRIKKET_CAPTURE_LAUNCHER_CSS__"
+// The script-tag build is two files: dist/widget.js, which every visitor downloads, and
+// dist/widget/app.<hash>.js, which only people who use the widget do.
+const WIDGET_APP_FILE_PLACEHOLDER = "__HEARD_WIDGET_APP_FILE__"
+const MAX_LOADER_GZIP_BYTES = 6 * 1024
 const USE_CLIENT_DIRECTIVE_PATTERN =
   /(^|\n)[\t ]*(["'])use client\2;?[\t ]*(?=\n|$)/g
 const RELATIVE_DECLARATION_FROM_PATTERN = /(from\s+["'])(\.\.?\/[^"']+?)(["'])/g
@@ -41,6 +47,10 @@ const WATCH_SUPPRESSION_MS = 500
 const GENERATED_WATCH_IGNORE_FILENAMES = new Set([
   "capture.global.js",
   "capture.global.js.map",
+  "widget.js",
+  "widget.js.map",
+  "widget-app.js",
+  "widget-app.js.map",
 ])
 const shouldWatch = process.argv.includes("--watch")
 
@@ -68,8 +78,9 @@ async function buildOnce(input: { emitDeclarations: boolean }): Promise<void> {
   await mkdir("./dist", {
     recursive: true,
   })
-  await rm("./src/capture.global.js", { force: true })
-  await rm("./src/capture.global.js.map", { force: true })
+  for (const filename of GENERATED_WATCH_IGNORE_FILENAMES) {
+    await rm(`./src/${filename}`, { force: true })
+  }
 
   const [widgetCss, launcherCss] = await Promise.all([
     buildPostcssAsset("./src/ui/widget.css", "./dist/capture.css"),
@@ -91,26 +102,16 @@ async function buildOnce(input: { emitDeclarations: boolean }): Promise<void> {
     throw new Error("Failed to build ESM capture SDK bundles.")
   }
 
-  const globalBuildExitCode = await runCommand([
-    "bun",
-    "build",
-    "--production",
-    "./src/global.ts",
-    "--target=browser",
-    "--format=iife",
-    "--packages=bundle",
-    "--outfile=./dist/capture.global.js",
-  ])
-  if (globalBuildExitCode !== 0) {
-    throw new Error("Failed to build global capture SDK bundle.")
-  }
-
-  await moveGeneratedGlobalBuildOutput()
+  await buildScriptBundle("./src/global.ts", "capture.global.js")
+  await buildScriptBundle("./src/loader.ts", "widget.js")
+  await buildScriptBundle("./src/widget-app.ts", "widget-app.js")
 
   await sanitizeDistJavaScript({
     launcherCss,
     widgetCss,
   })
+
+  await finishWidgetBundles()
 
   if (input.emitDeclarations) {
     const exitCode = await runCommand([
@@ -341,14 +342,59 @@ async function findFilesByExtension(
   return output
 }
 
-async function moveGeneratedGlobalBuildOutput(): Promise<void> {
-  if (await pathExists("./src/capture.global.js")) {
-    await rename("./src/capture.global.js", "./dist/capture.global.js")
+async function buildScriptBundle(
+  entrypoint: string,
+  filename: string
+): Promise<void> {
+  const exitCode = await runCommand([
+    "bun",
+    "build",
+    "--production",
+    entrypoint,
+    "--target=browser",
+    "--format=iife",
+    "--packages=bundle",
+    `--outfile=./dist/${filename}`,
+  ])
+  if (exitCode !== 0) {
+    throw new Error(`Failed to build ${filename}.`)
   }
 
-  if (await pathExists("./src/capture.global.js.map")) {
-    await rename("./src/capture.global.js.map", "./dist/capture.global.js.map")
+  for (const output of [filename, `${filename}.map`]) {
+    if (await pathExists(`./src/${output}`)) {
+      await rename(`./src/${output}`, `./dist/${output}`)
+    }
   }
+}
+
+// Names the on-demand bundle after its contents (so it can be cached forever), tells the loader
+// that name, and makes sure the loader is still small. Runs once the CSS is in both.
+async function finishWidgetBundles(): Promise<void> {
+  const app = await readFile("./dist/widget-app.js")
+  const hash = createHash("sha256").update(app).digest("hex").slice(0, 12)
+  const appFile = `app.${hash}.js`
+
+  await mkdir("./dist/widget", { recursive: true })
+  await writeFile(`./dist/widget/${appFile}`, app)
+  // For loaders from before the latest deploy (see src/runtime/script-widget.ts).
+  await rename("./dist/widget-app.js", "./dist/widget/app.js")
+
+  const loader = await readFile("./dist/widget.js", "utf8")
+  const placeholder = JSON.stringify(WIDGET_APP_FILE_PLACEHOLDER)
+  if (!loader.includes(placeholder)) {
+    throw new Error("The widget loader has no app file name to fill in.")
+  }
+  const finished = loader.replaceAll(placeholder, JSON.stringify(appFile))
+  await writeFile("./dist/widget.js", finished)
+
+  const size = gzipSync(finished).length
+  if (size > MAX_LOADER_GZIP_BYTES) {
+    throw new Error(
+      `widget.js is ${size} bytes gzipped, over its ${MAX_LOADER_GZIP_BYTES} byte limit. ` +
+        "Every visitor downloads it: check what src/loader.ts pulls in."
+    )
+  }
+  console.log(`widget.js: ${finished.length} bytes, ${size} gzipped`)
 }
 
 async function pathExists(filePath: string): Promise<boolean> {

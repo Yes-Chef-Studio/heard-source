@@ -3,7 +3,9 @@
   "private": true,
   "type": "module",
   "scripts": {
+    "assets": "node ../../apps/web/scripts/copy-widget.mjs assets",
     "deploy": "wrangler deploy",
+    "test": "bun test test",
     "check": "tsc --noEmit && wrangler deploy --dry-run --containers-rollout=none"
   },
   "dependencies": {

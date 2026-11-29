@@ -41,9 +41,10 @@ export interface CaptureUiHandlers {
   onStartVideo: () => void
   onTakeScreenshot: () => void
   onStopRecording: () => void
+  // `prepareOptions` is run as part of sending; if it fails, the reporter sees the error.
   onSubmit: (
     draft: CaptureSubmissionDraft,
-    options?: CaptureReviewSubmitOptions
+    prepareOptions?: () => Promise<CaptureReviewSubmitOptions | undefined>
   ) => Promise<void>
   onCancel: () => void
   onRetry: () => void

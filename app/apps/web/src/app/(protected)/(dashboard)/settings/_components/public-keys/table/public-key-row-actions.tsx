@@ -39,12 +39,21 @@ interface PublicKeyRowActionsProps {
 // The widget only appears on the sites listed on this key.
 function buildEmbedSnippet(input: { host: string; key: string }): string {
   const widgetUrl = `${window.location.origin}/widget.js`
+  // Added after the page has loaded, so it can't hold the page up, even if Heard is down.
   return [
-    `<script src="${widgetUrl}" defer></script>`,
     "<script>",
-    '  window.addEventListener("load", function () {',
-    `    window.Heard.init({ key: "${input.key}", host: "${input.host}" })`,
-    "  })",
+    "  (function () {",
+    "    function addHeard() {",
+    '      var s = document.createElement("script")',
+    `      s.src = "${widgetUrl}"`,
+    "      s.onload = function () {",
+    `        window.Heard.init({ key: "${input.key}", host: "${input.host}" })`,
+    "      }",
+    "      document.head.appendChild(s)",
+    "    }",
+    '    if (document.readyState === "complete") addHeard()',
+    '    else window.addEventListener("load", addHeard)',
+    "  })()",
     "</script>",
   ].join("\n")
 }

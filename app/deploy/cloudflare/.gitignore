@@ -1,2 +1,5 @@
 node_modules
 .wrangler
+# The built widget (npm run assets)
+assets/*
+!assets/_headers

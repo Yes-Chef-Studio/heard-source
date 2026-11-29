@@ -2,7 +2,6 @@ import { useEffect, useRef, useState } from "react"
 import { toUserError } from "../../../utils"
 import { saveReporterIdentity } from "../../reporter-identity"
 import type {
-  CaptureReviewSubmitOptions,
   CaptureUiCallbacks,
   CaptureUiHandlers,
   CaptureUiStore,
@@ -99,7 +98,7 @@ export function useCaptureUiHandlers(
           }
         })
       },
-      onSubmit: (draft, options?: CaptureReviewSubmitOptions) => {
+      onSubmit: (draft, prepareOptions) => {
         setIsSubmitPending(true)
         if (draft.reporterName) {
           saveReporterIdentity({
@@ -112,8 +111,8 @@ export function useCaptureUiHandlers(
           reviewDraft: draft,
         })
 
-        return input.callbacks
-          .onSubmit(draft, options)
+        return Promise.resolve(prepareOptions?.())
+          .then((options) => input.callbacks.onSubmit(draft, options))
           .catch((error) => {
             input.store.showError(toUserError(error))
           })
