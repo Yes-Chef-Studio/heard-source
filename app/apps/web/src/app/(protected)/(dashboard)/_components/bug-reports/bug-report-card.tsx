@@ -25,6 +25,8 @@ import {
   DropdownMenuTrigger,
 } from "@crikket/ui/components/ui/dropdown-menu"
 import {
+  Archive,
+  ArchiveRestore,
   Clapperboard,
   Clock,
   Copy,
@@ -36,7 +38,6 @@ import {
   Play,
   RotateCcw,
   Tag,
-  Trash2,
 } from "lucide-react"
 import Image from "next/image"
 import Link from "next/link"
@@ -63,7 +64,8 @@ interface BugReportCardProps {
   isChecked: boolean
   isMutating: boolean
   onToggleSelection: (checked: boolean) => void
-  onRequestDelete: () => void
+  onArchive: () => void
+  onRestore: () => void
   onRetryDebuggerIngestion: () => void
   onReportUpdated: () => Promise<void>
   onUpdateReport: (input: {
@@ -78,7 +80,8 @@ export function BugReportCard({
   isChecked,
   isMutating,
   onToggleSelection,
-  onRequestDelete,
+  onArchive,
+  onRestore,
   onRetryDebuggerIngestion,
   onReportUpdated,
   onUpdateReport,
@@ -88,8 +91,7 @@ export function BugReportCard({
     report.submissionStatus === BUG_REPORT_SUBMISSION_STATUS_OPTIONS.ready
   const isRetryable =
     report.debuggerIngestionStatus ===
-      BUG_REPORT_DEBUGGER_INGESTION_STATUS_OPTIONS.failed &&
-    report.submissionStatus === BUG_REPORT_SUBMISSION_STATUS_OPTIONS.failed
+    BUG_REPORT_DEBUGGER_INGESTION_STATUS_OPTIONS.failed
   const [isEditSheetOpen, setIsEditSheetOpen] = useState(false)
 
   const handleCopyLink = async () => {
@@ -199,13 +201,17 @@ export function BugReportCard({
                   Edit report
                 </DropdownMenuItem>
                 <DropdownMenuSeparator />
-                <DropdownMenuItem
-                  onClick={onRequestDelete}
-                  variant="destructive"
-                >
-                  <Trash2 className="size-4" />
-                  Delete
-                </DropdownMenuItem>
+                {report.archivedAt ? (
+                  <DropdownMenuItem onClick={onRestore}>
+                    <ArchiveRestore className="size-4" />
+                    Restore
+                  </DropdownMenuItem>
+                ) : (
+                  <DropdownMenuItem onClick={onArchive}>
+                    <Archive className="size-4" />
+                    Archive
+                  </DropdownMenuItem>
+                )}
               </DropdownMenuContent>
             </DropdownMenu>
           </div>

@@ -14,7 +14,6 @@ import { getProtectedAuthData } from "@/app/(protected)/_lib/get-protected-auth-
 import { client } from "@/utils/orpc"
 
 import { OrganizationMembersSection } from "../_components/org-members/organization-members-section"
-import { OrganizationDangerZone } from "../_components/organization-danger-zone"
 import { OrganizationSettingsForm } from "../_components/organization-settings-form"
 import { getRequestErrorMessage } from "../_lib/get-request-error-message"
 import { parseMembersQuery } from "../_lib/members-query"
@@ -226,12 +225,6 @@ export default async function OrganizationSettingsPage({
         organizationId={activeOrganization.id}
         pendingInvitations={pendingInvitations}
         totalMembers={membersData?.total ?? 0}
-      />
-
-      <OrganizationDangerZone
-        currentUserRole={memberRoleData?.role ?? "member"}
-        organizationId={activeOrganization.id}
-        organizationName={activeOrganization.name}
       />
 
       {membersError ? (

@@ -2,8 +2,11 @@
 // embed snippet, the loader, the screenshot renderer, the API, storage and the database. Used by CI.
 //   node submit-e2e.mjs --api http://localhost:3000 --web http://localhost:3001 --storage http://localhost:9000 \
 //     --key crk_... --site http://submit-site.test --title "unique title"
+//   [--outage "<command>"]  run just before sending; it stops Heard and brings it back a while later
+//   [--lose-answer]         the server saves the report, but its first answer never arrives
 // The site and the server get made-up names in the browser and are fetched from here, because
 // Chromium won't let a public site talk to localhost. The caller checks the database afterwards.
+import { spawn } from "node:child_process";
 import { request } from "node:http";
 import { chromium } from "playwright";
 
@@ -14,6 +17,9 @@ const arg = (name) => {
   return args[i + 1];
 };
 const [API, WEB, STORAGE, KEY, SITE, TITLE] = ["api", "web", "storage", "key", "site", "title"].map(arg);
+
+const outage = args.includes("--outage") ? arg("outage") : null;
+let answersToLose = args.includes("--lose-answer") ? 1 : 0;
 
 // Passes a browser request on, keeping its Host (storage URLs are signed for it).
 function pass(to, route, host) {
@@ -58,6 +64,7 @@ await page.route("**/*", async (route) => {
     else if (url.host === "heard-api.test") answer = await pass(API, route);
     else answer = await pass(STORAGE, route, url.host);
     log.push(`${route.request().method()} ${url.host}${url.pathname} ${answer.status}`);
+    if (url.pathname.endsWith("/bug-report-finalize") && answer.status === 200 && answersToLose-- > 0) return route.abort();
     return route.fulfill(answer);
   } catch (e) {
     log.push(`${url.host}${url.pathname} ${e.message}`);
@@ -75,8 +82,25 @@ try {
   await page.getByLabel("What's the issue?").fill(TITLE);
   await page.getByLabel(/^Details/).fill("Sent by submit-e2e.mjs");
   await page.getByLabel("Priority").selectOption("high");
-  await page.getByRole("button", { name: "Send report" }).click();
-  await page.getByText("Thanks, it's sent").waitFor({ timeout: 60000 });
+  if (outage) {
+    await page.getByLabel("Screenshot annotation editor").waitFor({ timeout: 60000 });
+    const down = spawn("sh", ["-c", outage], { stdio: "inherit" });
+    const back = new Promise((resolve) => down.on("exit", resolve));
+    // Sending starts once Heard is really gone.
+    for (;;) {
+      const gone = await fetch(API).then(() => false, () => true);
+      if (gone) break;
+      await new Promise((r) => setTimeout(r, 200));
+    }
+    await page.getByRole("button", { name: "Send report" }).click();
+    await page.getByText("still trying to send your report").waitFor({ timeout: 10000 });
+    console.log("PASS  the sender is told it is still trying");
+    await back;
+  } else {
+    await page.getByRole("button", { name: "Send report" }).click();
+    if (answersToLose) await page.getByText("still trying to send your report").waitFor({ timeout: 60000 });
+  }
+  await page.getByText("Thanks, it's sent").waitFor({ timeout: 90000 });
   console.log("PASS  a report sent from a client site is accepted");
 } catch (e) {
   const alert = await page.getByRole("alert").allTextContents().catch(() => []);

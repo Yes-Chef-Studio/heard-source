@@ -21,6 +21,10 @@ export interface CaptureUiState {
   // Height / width of the picture that is on its way, so its placeholder has the right shape.
   screenshotAspectRatio: number | null
   errorMessage: string | null
+  // Heard can't be reached just now; the report is being sent again and again until it can.
+  sendRetrying: boolean
+  // The form was filled in with what the reviewer wrote earlier and never sent.
+  draftRestored: boolean
   recordingStartedAt: number | null
   warnings: string[]
   summary: CaptureDebuggerSummary
@@ -46,6 +50,9 @@ export interface CaptureUiHandlers {
     draft: CaptureSubmissionDraft,
     prepareOptions?: () => Promise<CaptureReviewSubmitOptions | undefined>
   ) => Promise<void>
+  // Something was typed into the review form.
+  onDraftChange: (draft: CaptureSubmissionDraft) => void
+  onDiscardDraft: () => void
   onCancel: () => void
   onRetry: () => void
   onCopyLink: () => void
@@ -83,6 +90,9 @@ export interface CaptureUiStore {
   showSuccess: (shareUrl?: string) => void
   showError: (message: string) => void
   setTitleIfEmpty: (value: string) => void
+  // Keeps what has been typed so far, until it is sent (see review-draft-storage.ts).
+  saveDraft: (draft: CaptureSubmissionDraft) => void
+  discardDraft: () => void
   // Opens the review screen with a placeholder where the screenshot will go.
   showScreenshotPending: (input: { aspectRatio: number | null }) => void
   showScreenshotFallback: () => void

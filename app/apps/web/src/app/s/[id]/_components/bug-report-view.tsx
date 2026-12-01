@@ -12,8 +12,13 @@ import {
   ResizablePanel,
   ResizablePanelGroup,
 } from "@crikket/ui/components/ui/resizable"
-import { useInfiniteQuery, useMutation, useQuery } from "@tanstack/react-query"
-import { AlertCircle, Edit, Eye, EyeOff, Loader2 } from "lucide-react"
+import {
+  useInfiniteQuery,
+  useMutation,
+  useQuery,
+  useQueryClient,
+} from "@tanstack/react-query"
+import { AlertCircle, Archive, Edit, Eye, EyeOff, Loader2 } from "lucide-react"
 import Link from "next/link"
 import { parseAsString, parseAsStringLiteral, useQueryState } from "nuqs"
 import { useCallback, useMemo, useRef, useState } from "react"
@@ -244,11 +249,40 @@ function BugReportInternalStatusBanner(input: {
   )
 }
 
+function ArchivedBanner(input: {
+  archived: NonNullable<SharedBugReport["archived"]>
+  isRestoring: boolean
+  onRestore: () => void
+}) {
+  return (
+    <div className="flex flex-wrap items-center justify-between gap-3 border-b bg-muted px-4 py-2 text-sm">
+      <p className="flex items-center gap-2">
+        <Archive className="size-4 shrink-0" />
+        <span>
+          Archived{input.archived.by ? ` by ${input.archived.by}` : ""} on{" "}
+          {new Date(input.archived.at).toLocaleString()}. Only your team can see
+          it.
+        </span>
+      </p>
+      <Button
+        disabled={input.isRestoring}
+        onClick={input.onRestore}
+        size="sm"
+        variant="outline"
+      >
+        Restore
+      </Button>
+    </div>
+  )
+}
+
 function renderBugReportLoadedView(input: {
   data: SharedBugReport
   isEditSheetOpen: boolean
   isMobileVideoHidden: boolean
   isReady: boolean
+  isRestoring: boolean
+  onRestore: () => void
   onRetryDebuggerIngestion: () => void
   onStatusChange: (status: BugReportStatus) => void
   onTimeUpdate: (value: number) => void
@@ -294,6 +328,14 @@ function renderBugReportLoadedView(input: {
             category: input.data.category,
             visibility: input.data.visibility,
           }}
+        />
+      ) : null}
+
+      {input.data.archived ? (
+        <ArchivedBanner
+          archived={input.data.archived}
+          isRestoring={input.isRestoring}
+          onRestore={input.onRestore}
         />
       ) : null}
 
@@ -448,6 +490,22 @@ export function BugReportView({ id }: BugReportViewProps) {
     },
     onError: (mutationError) => {
       toast.error(mutationError.message || "Failed to retry debugger ingestion")
+    },
+  })
+
+  const queryClient = useQueryClient()
+  const restoreMutation = useMutation({
+    mutationFn: async () => client.bugReport.restore({ ids: [id] }),
+    onSuccess: async () => {
+      toast.success("Restored 1 ticket")
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: orpc.bugReport.key() }),
+        queryClient.invalidateQueries({ queryKey: orpc.project.key() }),
+        queryClient.invalidateQueries({ queryKey: orpc.notification.key() }),
+      ])
+    },
+    onError: (mutationError) => {
+      toast.error(mutationError.message || "Failed to restore")
     },
   })
 
@@ -619,6 +677,8 @@ export function BugReportView({ id }: BugReportViewProps) {
     isEditSheetOpen,
     isMobileVideoHidden,
     isReady: Boolean(isReady),
+    isRestoring: restoreMutation.isPending,
+    onRestore: () => restoreMutation.mutate(),
     mobileVideoRef,
     onRetryDebuggerIngestion: () => retryIngestionMutation.mutate(),
     onStatusChange: (status) => statusMutation.mutate(status),

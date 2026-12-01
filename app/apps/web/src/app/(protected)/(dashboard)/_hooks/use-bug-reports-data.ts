@@ -20,7 +20,11 @@ export function buildListInput({
   return {
     search: search || undefined,
     sort,
-    statuses: filters.statuses.length > 0 ? filters.statuses : undefined,
+    archived: filters.archived || undefined,
+    statuses:
+      filters.archived || filters.statuses.length === 0
+        ? undefined
+        : filters.statuses,
     priorities: filters.priorities.length > 0 ? filters.priorities : undefined,
     visibilities:
       filters.visibilities.length > 0 ? filters.visibilities : undefined,

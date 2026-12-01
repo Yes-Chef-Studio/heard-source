@@ -33,6 +33,7 @@ import {
   eq,
   ilike,
   inArray,
+  isNotNull,
   isNull,
   or,
   type SQL,
@@ -99,6 +100,8 @@ export interface BugReportListItem {
   category: Category | null
   tags: string[]
   url: string | undefined
+  // Set when the ticket is archived.
+  archivedAt: string | undefined
   createdAt: string
   updatedAt: string
 }
@@ -156,6 +159,8 @@ const listBugReportsInputSchema = z
     reporter: z.string().trim().min(1).max(200).optional(),
     // Project = capture key. "none" lists reports not linked to any project.
     projectId: z.string().min(1).max(100).optional(),
+    // True lists archived tickets only; otherwise they are left out.
+    archived: z.boolean().optional(),
     sort: z.enum(sortValues).default(BUG_REPORT_SORT_OPTIONS.newest),
   })
   .optional()
@@ -261,6 +266,7 @@ interface BugReportListRecord {
   category: string | null
   tags: string[] | null
   url: string | null
+  archivedAt: Date | null
   createdAt: Date
   updatedAt: Date
   reporterName: string | null
@@ -343,6 +349,7 @@ async function mapBugReportListItem(
     tags: Array.isArray(report.tags) ? report.tags : [],
     url: report.url ?? undefined,
     uploader,
+    archivedAt: report.archivedAt?.toISOString(),
     createdAt: report.createdAt.toISOString(),
     updatedAt: report.updatedAt.toISOString(),
   }
@@ -363,6 +370,12 @@ function buildSearchFilters(input: ListBugReportsInput): SQL[] {
     ilike(bugReport.reporterEmail, searchValue)
   )
   return searchCondition ? [searchCondition] : []
+}
+
+function buildArchivedFilter(archived: boolean | undefined): SQL {
+  return archived
+    ? isNotNull(bugReport.archivedAt)
+    : isNull(bugReport.archivedAt)
 }
 
 // Project = capture key. "none" means reports not linked to any project.
@@ -460,13 +473,13 @@ export const listBugReports = protectedProcedure
 
       const filters = [
         eq(bugReport.organizationId, activeOrgId),
+        buildArchivedFilter(input?.archived),
         ...buildSearchFilters(input),
         ...buildFieldFilters(input),
         ...buildFacetFilters(input),
       ]
 
-      const whereClause =
-        filters.length === 1 ? filters[0] : (and(...filters) ?? filters[0])
+      const whereClause = and(...filters)
       const orderBy = buildOrderBy(
         input?.sort ?? BUG_REPORT_SORT_OPTIONS.newest
       )
@@ -518,7 +531,12 @@ export const getBugReportDashboardStats = protectedProcedure.handler(
         publicCount: sql<number>`SUM(CASE WHEN ${bugReport.visibility} = 'public' THEN 1 ELSE 0 END)`,
       })
       .from(bugReport)
-      .where(eq(bugReport.organizationId, activeOrgId))
+      .where(
+        and(
+          eq(bugReport.organizationId, activeOrgId),
+          isNull(bugReport.archivedAt)
+        )
+      )
 
     return {
       total: normalizeInt(result?.total),
@@ -534,6 +552,14 @@ export const getBugReportDashboardStats = protectedProcedure.handler(
   }
 )
 
+// Which tickets the page and person filters draw on: the same ones the list shows.
+const facetScopeSchema = z
+  .object({
+    projectId: z.string().min(1).max(100).optional(),
+    archived: z.boolean().optional(),
+  })
+  .optional()
+
 export interface BugReportSiteSummary {
   site: string
   count: number
@@ -542,9 +568,7 @@ export interface BugReportSiteSummary {
 
 // Every site and page the org has reports for, with counts, for the dashboard's site/page filter.
 export const listBugReportSites = protectedProcedure
-  .input(
-    z.object({ projectId: z.string().min(1).max(100).optional() }).optional()
-  )
+  .input(facetScopeSchema)
   .handler(async ({ context, input }): Promise<BugReportSiteSummary[]> => {
     const activeOrgId = requireActiveOrgId(context.session)
 
@@ -555,6 +579,7 @@ export const listBugReportSites = protectedProcedure
         and(
           eq(bugReport.organizationId, activeOrgId),
           sql`${reportSite} is not null`,
+          buildArchivedFilter(input?.archived),
           buildProjectFilter(input?.projectId)
         )
       )
@@ -591,9 +616,7 @@ export interface BugReportReporterSummary {
 
 // Everyone who has filed a report in scope, with counts, for the dashboard's person filter.
 export const listBugReportReporters = protectedProcedure
-  .input(
-    z.object({ projectId: z.string().min(1).max(100).optional() }).optional()
-  )
+  .input(facetScopeSchema)
   .handler(async ({ context, input }): Promise<BugReportReporterSummary[]> => {
     const activeOrgId = requireActiveOrgId(context.session)
 
@@ -609,6 +632,7 @@ export const listBugReportReporters = protectedProcedure
         and(
           eq(bugReport.organizationId, activeOrgId),
           sql`${reportPersonKey} is not null`,
+          buildArchivedFilter(input?.archived),
           buildProjectFilter(input?.projectId)
         )
       )

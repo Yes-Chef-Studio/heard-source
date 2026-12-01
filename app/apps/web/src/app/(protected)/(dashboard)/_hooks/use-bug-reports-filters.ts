@@ -18,6 +18,7 @@ import {
 import { useDebounce } from "@crikket/ui/hooks/use-debounce"
 import {
   parseAsArrayOf,
+  parseAsBoolean,
   parseAsString,
   parseAsStringLiteral,
   useQueryStates,
@@ -62,6 +63,7 @@ const CATEGORY_FILTER_VALUES = [
 
 // Everything "Clear filters" resets. Search and sort are kept.
 const CLEARED_FILTERS = {
+  archived: EMPTY_FILTERS.archived,
   statuses: [...OPEN_STATUS_VALUES],
   priorities: EMPTY_FILTERS.priorities,
   categories: EMPTY_FILTERS.categories,
@@ -77,6 +79,7 @@ export function useBugReportsFilters() {
     {
       search,
       sort,
+      archived,
       statuses,
       priorities,
       categories,
@@ -95,6 +98,9 @@ export function useBugReportsFilters() {
       sort: parseAsStringLiteral(SORT_VALUES)
         .withOptions({ clearOnDefault: true })
         .withDefault(BUG_REPORT_SORT_OPTIONS.newest),
+      archived: parseAsBoolean
+        .withOptions({ clearOnDefault: true })
+        .withDefault(EMPTY_FILTERS.archived),
       // Closed and cancelled tickets are hidden until someone picks them in the Status filter.
       statuses: parseAsArrayOf(parseAsStringLiteral(STATUS_VALUES))
         .withOptions({ clearOnDefault: true })
@@ -144,6 +150,7 @@ export function useBugReportsFilters() {
 
   const filters = useMemo<DashboardFilters>(
     () => ({
+      archived,
       statuses,
       priorities,
       categories,
@@ -154,6 +161,7 @@ export function useBugReportsFilters() {
       reporter,
     }),
     [
+      archived,
       statuses,
       priorities,
       categories,
@@ -188,7 +196,14 @@ export function useBugReportsFilters() {
     hasActiveFilters: hasFilters || debouncedSearch.length > 0,
     // A list of statuses from the toolbar's Status select (see StatusSelect).
     setStatuses: (value: DashboardFilters["statuses"]) =>
-      setFilterSearchQuery({ statuses: value }).catch(() => undefined),
+      setFilterSearchQuery({ statuses: value, archived: false }).catch(
+        () => undefined
+      ),
+    showArchived: () =>
+      setFilterSearchQuery({
+        statuses: EMPTY_FILTERS.statuses,
+        archived: true,
+      }).catch(() => undefined),
     // One priority at a time from the toolbar; an empty value shows all.
     setPriority: (value: DashboardFilters["priorities"][number] | "") =>
       setFilterSearchQuery({

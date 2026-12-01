@@ -27,6 +27,8 @@ interface ReviewFormSectionProps {
   isSubmitting: boolean
   state: CaptureUiState
   onCancel: () => void
+  onDraftChange: (draft: CaptureSubmissionDraft) => void
+  onDiscardDraft: () => void
   // Tries the screenshot again after it failed, keeping what's in the form.
   onRetakeScreenshot: () => void
   onSubmit: (
@@ -132,11 +134,49 @@ function CategoryField(props: {
   )
 }
 
+// The form was filled in with what the reviewer wrote earlier and didn't send.
+function RestoredDraftNote(props: {
+  disabled: boolean
+  onClear: () => void
+  shown: boolean
+}): React.JSX.Element | null {
+  if (!props.shown) {
+    return null
+  }
+  return (
+    <p className="m-0 text-muted-foreground text-sm">
+      We kept what you wrote earlier.{" "}
+      <button
+        className="text-foreground text-sm underline underline-offset-2 hover:opacity-80"
+        disabled={props.disabled}
+        onClick={props.onClear}
+        type="button"
+      >
+        Clear it
+      </button>
+    </p>
+  )
+}
+
+function RetryingNote(props: { shown: boolean }): React.JSX.Element | null {
+  if (!props.shown) {
+    return null
+  }
+  return (
+    <output className="block rounded-md border bg-muted px-3 py-2 text-sm">
+      Heard isn't answering right now. Keep this page open: we're still trying
+      to send your report.
+    </output>
+  )
+}
+
 export function ReviewFormSection({
   formKey,
   isSubmitting,
   state,
   onCancel,
+  onDiscardDraft,
+  onDraftChange,
   onRetakeScreenshot,
   onSubmit,
 }: ReviewFormSectionProps): React.JSX.Element {
@@ -163,6 +203,7 @@ export function ReviewFormSection({
 
   const form = useReviewForm({
     initialDraft: state.reviewDraft,
+    onChange: onDraftChange,
     onSubmit: (draft) => {
       const media = state.media
       if (media?.captureType !== "screenshot" || annotations.length === 0) {
@@ -204,7 +245,17 @@ export function ReviewFormSection({
 
       <div className="min-h-0 overflow-y-auto p-6 pt-7 lg:px-7">
         <div className="grid gap-6">
-          <p className="m-0 pr-10 font-semibold text-lg">Report an issue</p>
+          <div className="grid gap-1">
+            <p className="m-0 pr-10 font-semibold text-lg">Report an issue</p>
+            <RestoredDraftNote
+              disabled={isSubmitting}
+              onClear={() => {
+                form.clear()
+                onDiscardDraft()
+              }}
+              shown={state.draftRestored}
+            />
+          </div>
 
           <form className="grid gap-6" onSubmit={form.handleSubmit}>
             {showReporterFields ? (
@@ -379,6 +430,7 @@ export function ReviewFormSection({
               }}
               value={form.draft.category ?? ""}
             />
+            <RetryingNote shown={isSubmitting && state.sendRetrying} />
             <div className="grid grid-cols-2 gap-3 pt-1">
               <Button
                 className="h-10 w-full"

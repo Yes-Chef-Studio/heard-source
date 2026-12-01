@@ -16,7 +16,7 @@ import {
 } from "@crikket/shared/constants/priorities"
 import { retryOnUniqueViolation } from "@crikket/shared/lib/server/retry-on-unique-violation"
 import { ORPCError } from "@orpc/server"
-import { and, eq } from "drizzle-orm"
+import { and, eq, ne } from "drizzle-orm"
 import { nanoid } from "nanoid"
 import { z } from "zod"
 import {
@@ -32,7 +32,7 @@ import {
   processBugReportIngestionJob,
   queueBugReportIngestionJob,
 } from "./ingestion-jobs"
-import { createNotification } from "./notifications"
+import { createNotification, hasReportNotification } from "./notifications"
 import { reporterEmailSchema } from "./reporter-email"
 import { getStorageProvider } from "./storage"
 import {
@@ -51,6 +51,7 @@ const priorityValues = Object.values(PRIORITY_OPTIONS) as [
 const MAX_CONTENT_TYPE_LENGTH = 120
 const MAX_CONTENT_ENCODING_LENGTH = 40
 const BUG_REPORT_UPLOAD_SESSION_TTL_MS = 24 * 60 * 60 * 1000
+const INLINE_INGESTION_GRACE_MS = 2 * 60 * 1000
 
 const debuggerSummarySchema = z.object({
   actions: z.number().int().nonnegative(),
@@ -312,34 +313,8 @@ export async function finalizeBugReportUpload(input: {
   })
 
   if (!uploadSession) {
-    const existingReport = await db.query.bugReport.findFirst({
-      where: and(
-        eq(bugReport.id, input.input.id),
-        eq(bugReport.organizationId, input.organizationId)
-      ),
-      columns: {
-        id: true,
-        submissionStatus: true,
-      },
-    })
-
-    if (existingReport) {
-      if (
-        existingReport.submissionStatus !==
-        BUG_REPORT_SUBMISSION_STATUS_OPTIONS.ready
-      ) {
-        throw new ORPCError("CONFLICT", {
-          message: "Bug report submission is still processing.",
-        })
-      }
-
-      return {
-        debugger: createEmptyDebuggerPersistence(),
-        id: existingReport.id,
-        shareUrl: `/s/${existingReport.id}`,
-        warnings: [],
-      }
-    }
+    const saved = await resumeFinalizedReport(input)
+    if (saved) return saved
 
     throw new ORPCError("NOT_FOUND", { message: "Bug report upload not found" })
   }
@@ -388,7 +363,9 @@ export async function finalizeBugReportUpload(input: {
       ? new Date()
       : null
 
-  await db.transaction(async (tx) => {
+  // Heard: the report, and the job that reads in its activity log, are saved together. If the
+  // server stops right after this, the report is whole and the log is read in later.
+  const ingestionJobId = await db.transaction(async (tx) => {
     await tx.insert(bugReport).values({
       id: uploadSession.id,
       organizationId: uploadSession.organizationId,
@@ -414,7 +391,9 @@ export async function finalizeBugReportUpload(input: {
       debuggerIngestionStatus: uploadSession.debuggerKey
         ? BUG_REPORT_DEBUGGER_INGESTION_STATUS_OPTIONS.pending
         : BUG_REPORT_DEBUGGER_INGESTION_STATUS_OPTIONS.notUploaded,
-      submissionStatus: BUG_REPORT_SUBMISSION_STATUS_OPTIONS.processing,
+      submissionStatus: uploadSession.debuggerKey
+        ? BUG_REPORT_SUBMISSION_STATUS_OPTIONS.processing
+        : BUG_REPORT_SUBMISSION_STATUS_OPTIONS.ready,
       visibility: uploadSession.visibility,
       deviceInfo: uploadSession.deviceInfo,
       status: DEFAULT_BUG_REPORT_STATUS,
@@ -424,43 +403,35 @@ export async function finalizeBugReportUpload(input: {
     await tx
       .delete(bugReportUploadSession)
       .where(eq(bugReportUploadSession.id, uploadSession.id))
+
+    if (!uploadSession.debuggerKey) return null
+    const { jobId } = await queueBugReportIngestionJob(
+      {
+        bugReportId: uploadSession.id,
+        organizationId: uploadSession.organizationId,
+        // It is run right below; the scheduled pass only picks it up if that doesn't happen.
+        delayMs: INLINE_INGESTION_GRACE_MS,
+      },
+      tx
+    )
+    return jobId
   })
 
   // Heard: the notification is written while the debugger data is read in, not before it.
   // (createNotification never rejects.)
   const [debuggerPersistence] = await Promise.all([
-    uploadSession.debuggerKey
-      ? finalizeBugReportDebuggerIngestion({
-          bugReportId: uploadSession.id,
-          organizationId: uploadSession.organizationId,
-        })
+    ingestionJobId
+      ? finalizeBugReportDebuggerIngestion(ingestionJobId)
       : createEmptyDebuggerPersistence(),
     notifyNewWidgetReport(uploadSession),
   ])
 
   const warnings = [...debuggerPersistence.warnings]
-  const submissionStatus =
-    debuggerPersistence.warnings.length > 0 &&
-    debuggerPersistence.persisted.actions === 0 &&
-    debuggerPersistence.persisted.logs === 0 &&
-    debuggerPersistence.persisted.networkRequests === 0 &&
-    uploadSession.debuggerKey
-      ? BUG_REPORT_SUBMISSION_STATUS_OPTIONS.failed
-      : BUG_REPORT_SUBMISSION_STATUS_OPTIONS.ready
 
-  await db
-    .update(bugReport)
-    .set({
-      submissionStatus,
-      updatedAt: new Date(),
-    })
-    .where(eq(bugReport.id, uploadSession.id))
-
-  if (submissionStatus !== BUG_REPORT_SUBMISSION_STATUS_OPTIONS.ready) {
-    throw new ORPCError("INTERNAL_SERVER_ERROR", {
-      message: "Failed to process debugger data for this report.",
-    })
-  }
+  // Heard: the report is saved with its picture and everything the reporter wrote, so it is ready
+  // even if its activity log couldn't be read in (that is retried, and shown as failed until it
+  // works). Refusing here would have the reporter send the same report again.
+  await markReportReady(uploadSession.id)
 
   return {
     id: uploadSession.id,
@@ -470,11 +441,66 @@ export async function finalizeBugReportUpload(input: {
   }
 }
 
-async function finalizeBugReportDebuggerIngestion(input: {
-  bugReportId: string
+// Heard: the upload session is gone because an earlier attempt already saved the report, and the
+// widget never heard back (the server restarted, the connection dropped). Picks up whatever that
+// attempt didn't get to, so that asking again is safe: one report, one notification.
+async function resumeFinalizedReport(input: {
+  input: FinalizeBugReportUploadInput
   organizationId: string
-}): Promise<PersistBugReportDebuggerDataResult> {
-  const { jobId } = await queueBugReportIngestionJob(input)
+}): Promise<{
+  debugger: PersistBugReportDebuggerDataResult
+  id: string
+  shareUrl: string
+  warnings: string[]
+} | null> {
+  const report = await db.query.bugReport.findFirst({
+    where: and(
+      eq(bugReport.id, input.input.id),
+      eq(bugReport.organizationId, input.organizationId)
+    ),
+    columns: {
+      capturePublicKeyId: true,
+      id: true,
+      organizationId: true,
+      reporterName: true,
+    },
+  })
+  if (!report) return null
+
+  await markReportReady(report.id)
+  if (!(await hasReportNotification(report.id))) {
+    await notifyNewWidgetReport(report)
+  }
+
+  return {
+    debugger: createEmptyDebuggerPersistence(),
+    id: report.id,
+    shareUrl: `/s/${report.id}`,
+    warnings: [],
+  }
+}
+
+async function markReportReady(bugReportId: string): Promise<void> {
+  await db
+    .update(bugReport)
+    .set({
+      submissionStatus: BUG_REPORT_SUBMISSION_STATUS_OPTIONS.ready,
+      updatedAt: new Date(),
+    })
+    .where(
+      and(
+        eq(bugReport.id, bugReportId),
+        ne(
+          bugReport.submissionStatus,
+          BUG_REPORT_SUBMISSION_STATUS_OPTIONS.ready
+        )
+      )
+    )
+}
+
+async function finalizeBugReportDebuggerIngestion(
+  jobId: string
+): Promise<PersistBugReportDebuggerDataResult> {
   const result = await processBugReportIngestionJob({ jobId })
 
   if (result.status === "completed") {

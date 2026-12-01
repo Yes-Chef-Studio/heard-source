@@ -4,7 +4,7 @@ import { randomBytes } from "node:crypto"
 import { db } from "@crikket/db"
 import { bugReport, capturePublicKey } from "@crikket/db/schema/bug-report"
 import { ORPCError } from "@orpc/server"
-import { and, count, desc, eq, max, sql } from "drizzle-orm"
+import { and, count, desc, eq, isNull, max, sql } from "drizzle-orm"
 import { z } from "zod"
 import { protectedProcedure } from "./context"
 import { requireActiveOrgId } from "./helpers"
@@ -64,7 +64,12 @@ async function summarize(organizationId: string, projectId?: string) {
       last: max(bugReport.createdAt),
     })
     .from(bugReport)
-    .where(eq(bugReport.organizationId, organizationId))
+    .where(
+      and(
+        eq(bugReport.organizationId, organizationId),
+        isNull(bugReport.archivedAt)
+      )
+    )
     .groupBy(bugReport.capturePublicKeyId)
 
   const byProject = new Map(stats.map((row) => [row.projectId, row]))
@@ -91,10 +96,19 @@ async function summarize(organizationId: string, projectId?: string) {
       a.name.localeCompare(b.name)
   )
 
-  const unassigned = byProject.get(null)
+  // Archived ones count here: the "No project" folder is the way to reach them.
+  const unassignedReport = await db.query.bugReport.findFirst({
+    where: and(
+      eq(bugReport.organizationId, organizationId),
+      isNull(bugReport.capturePublicKeyId)
+    ),
+    columns: { id: true },
+  })
+
   return {
     projects,
-    unassignedCount: Number(unassigned?.total ?? 0),
+    unassignedCount: Number(byProject.get(null)?.total ?? 0),
+    hasUnassigned: unassignedReport !== undefined,
   }
 }
 

@@ -98,23 +98,60 @@ jobs:
           node smoke.mjs --api http://localhost:3000 --web http://localhost:3001
           --key crk_ci_smoke_000000000000 --origin https://staging-site.webflow.io
 
+      - name: The dashboard doesn't fetch images for strangers
+        run: |
+          code=$(curl -s -o /dev/null -w '%{http_code}' \
+            'http://localhost:3001/_next/image?url=https%3A%2F%2Fwww.cloudflare.com%2Ffavicon.ico&w=32&q=75')
+          echo "$code"
+          [ "$code" = 404 ] || [ "$code" = 400 ]
+
       - name: Widget loader and embed snippets
         working-directory: spike/capture
         run: node loader-e2e.mjs --web http://localhost:3001
 
-      # A ticket counts as received once it is in the database with its screenshot stored.
-      - name: A report sent from a client site arrives
+      # A ticket counts as received once it is in the database with its screenshot stored, exactly
+      # once, and the team has been told. Sent three ways: normally, while the server is down (as it
+      # is for a while during a deploy), and with the server's answer lost on the way back.
+      - name: Reports sent from a client site arrive
         run: |
-          TITLE="CI ticket $GITHUB_RUN_ID"
-          (cd ../spike/capture && node submit-e2e.mjs --api http://localhost:3000 --web http://localhost:3001 \
-            --storage http://localhost:9000 --key crk_ci_smoke_000000000000 --site http://submit-site.test --title "$TITLE")
-          row=$(docker compose -f docker-compose.heard.yml --env-file deploy/heard.env exec -T postgres \
-            psql -v ON_ERROR_STOP=1 -U heard -d heard -At -c "
+          compose() { docker compose -f docker-compose.heard.yml --env-file deploy/heard.env "$@"; }
+          send() {
+            (cd ../spike/capture && node submit-e2e.mjs --api http://localhost:3000 --web http://localhost:3001 \
+              --storage http://localhost:9000 --key crk_ci_smoke_000000000000 --site http://submit-site.test --title "$@")
+          }
+          arrived() {
+            row=$(compose exec -T postgres psql -v ON_ERROR_STOP=1 -U heard -d heard -At -c "
               select count(*), min(reporter_name), min(reporter_email), min(description), min(priority),
-                min(url), bool_and(capture_uploaded_at is not null and capture_size_bytes > 1000)
-              from bug_report where title = '$TITLE' and submission_status = 'ready' and capture_public_key_id = 'key_ci'")
-          echo "$row"
-          [ "$row" = "1|CI Reporter|ci&co@example.com|Sent by submit-e2e.mjs|high|http://submit-site.test/|t" ]
+                min(url), bool_and(submission_status = 'ready'),
+                bool_and(capture_uploaded_at is not null and capture_size_bytes > 1000),
+                (select count(*) from notification n join bug_report r on r.id = n.bug_report_id where r.title = '$1')
+              from bug_report where title = '$1' and capture_public_key_id = 'key_ci'")
+            echo "$row"
+            [ "$row" = "1|CI Reporter|ci&co@example.com|Sent by submit-e2e.mjs|high|http://submit-site.test/|t|t|1" ]
+          }
+          send "CI ticket $GITHUB_RUN_ID"
+          arrived "CI ticket $GITHUB_RUN_ID"
+          send "CI lost answer $GITHUB_RUN_ID" --lose-answer
+          arrived "CI lost answer $GITHUB_RUN_ID"
+          send "CI outage $GITHUB_RUN_ID" --outage "cd $PWD && \
+            docker compose -f docker-compose.heard.yml --env-file deploy/heard.env stop -t 1 server && sleep 30 && \
+            docker compose -f docker-compose.heard.yml --env-file deploy/heard.env start server"
+          arrived "CI outage $GITHUB_RUN_ID"
+
+      - name: Tickets can't be deleted
+        run: |
+          sql() {
+            docker compose -f docker-compose.heard.yml --env-file deploy/heard.env exec -T postgres \
+              psql -v ON_ERROR_STOP=1 -U heard -d heard -At -c "$1" 2>&1
+          }
+          before=$(sql "select count(*) from bug_report")
+          [ "$before" -gt 0 ]
+          for statement in "delete from bug_report" "delete from organization where id = 'org_ci'"; do
+            if out=$(sql "$statement"); then echo "FAIL: allowed: $statement"; exit 1; fi
+            echo "$out"
+            echo "$out" | grep -q "archived, not deleted"
+          done
+          [ "$(sql "select count(*) from bug_report")" = "$before" ]
 
       - name: Renderer isolation (no route to Postgres)
         run: |
@@ -135,6 +172,28 @@ jobs:
           path: |
             app/compose.log
             spike/capture/smoke-*.png
+
+  # The Cloudflare Worker: its unit tests, and recovery from a frozen container.
+  cloudflare-worker:
+    if: github.event.action != 'labeled'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: app/deploy/cloudflare
+    steps:
+      - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.3.5
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm ci --no-audit --no-fund
+      - run: npm test
+      - run: npx tsc --noEmit
+      - name: A frozen container is restarted, a sleeping one is left alone
+        run: node test/freeze/freeze.mjs
 
   # Does the snapshot pipeline stay accurate on Linux, where production runs?
   linux-accuracy:

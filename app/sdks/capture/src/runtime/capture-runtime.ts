@@ -137,7 +137,8 @@ export class CaptureSdkRuntime implements CaptureRuntimeController {
         },
       },
       getSiteColor(config),
-      this.hideLauncher
+      this.hideLauncher,
+      config.key
     )
     this.mountedTarget = mountTarget
   }
@@ -449,13 +450,21 @@ export class CaptureSdkRuntime implements CaptureRuntimeController {
             blob: options.screenshotBlobOverride,
           }
         : this.currentMedia
-    const result = await submitCapturedReport({
-      config,
-      draft,
-      media,
-      review: this.currentReview,
-      submitTransport: this.submitTransport,
-    })
+    const review = this.currentReview
+    const result = await whileWarningBeforeLeaving(() =>
+      submitCapturedReport({
+        config,
+        draft,
+        media,
+        review,
+        submitTransport: this.submitTransport,
+        onProgress: (state) => {
+          this.mountedUi?.store.patchState({
+            sendRetrying: state === "retrying",
+          })
+        },
+      })
+    )
 
     if (this.mountedUi) {
       this.mountedUi.store.showSuccess(result.shareUrl)
@@ -554,6 +563,23 @@ export class CaptureSdkRuntime implements CaptureRuntimeController {
     if (typeof window === "undefined" || typeof document === "undefined") {
       throw new Error("Capture SDK can only run in a browser environment.")
     }
+  }
+}
+
+// The browser asks before closing or leaving a page whose report is still being sent.
+async function whileWarningBeforeLeaving<T>(
+  send: () => Promise<T>
+): Promise<T> {
+  const warn = (event: BeforeUnloadEvent) => {
+    event.preventDefault()
+    // Older browsers only ask if this is set.
+    event.returnValue = true
+  }
+  globalThis.addEventListener?.("beforeunload", warn)
+  try {
+    return await send()
+  } finally {
+    globalThis.removeEventListener?.("beforeunload", warn)
   }
 }
 

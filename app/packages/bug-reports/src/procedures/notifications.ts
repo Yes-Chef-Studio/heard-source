@@ -7,7 +7,7 @@ import {
   notification,
   notificationReadState,
 } from "@crikket/db/schema/bug-report"
-import { and, count, desc, eq, gt, lt, sql } from "drizzle-orm"
+import { and, count, desc, eq, gt, isNull, lt, sql } from "drizzle-orm"
 import { z } from "zod"
 import { protectedProcedure } from "./context"
 import { requireActiveOrgId } from "./helpers"
@@ -25,6 +25,9 @@ export interface NotificationItem {
   // First 200 characters of the client's comment, for client_comment.
   commentPreview: string | null
 }
+
+// Notifications about archived tickets are hidden, and come back if the ticket is restored.
+const notAboutArchived = isNull(bugReport.archivedAt)
 
 async function getLastReadAt(userId: string, organizationId: string) {
   const state = await db.query.notificationReadState.findFirst({
@@ -83,6 +86,7 @@ export const listNotifications = protectedProcedure
         .where(
           and(
             eq(notification.organizationId, organizationId),
+            notAboutArchived,
             input?.before
               ? lt(notification.createdAt, new Date(input.before))
               : undefined
@@ -125,9 +129,11 @@ export const getUnreadNotificationCount = protectedProcedure.handler(
     const [row] = await db
       .select({ value: count() })
       .from(notification)
+      .leftJoin(bugReport, eq(bugReport.id, notification.bugReportId))
       .where(
         and(
           eq(notification.organizationId, organizationId),
+          notAboutArchived,
           gt(notification.createdAt, lastReadAt)
         )
       )

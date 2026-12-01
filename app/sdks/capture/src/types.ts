@@ -141,7 +141,11 @@ export interface CaptureSubmitRequest {
     debuggerPayload?: BugReportDebuggerPayload
     debuggerSummary: CaptureDebuggerSummary
     media: Blob
+    // The same for every attempt to send this capture.
+    captureId?: string
   }
+  // Told when Heard can't be reached and sending is being retried, and when it carries on.
+  onProgress?: (state: "sending" | "retrying") => void
 }
 
 export interface CaptureSubmitResult {

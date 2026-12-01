@@ -5,6 +5,7 @@ import type {
   CaptureSubmissionDraft,
 } from "../../types"
 import { loadReporterIdentity } from "../reporter-identity"
+import type { ReviewDraftStorage } from "../review-draft-storage"
 import type { CaptureUiState, CaptureUiStore } from "../types"
 
 // No priority is preselected: the reporter has to choose one.
@@ -15,8 +16,12 @@ const DEFAULT_SUMMARY: CaptureDebuggerSummary = {
   networkRequests: 0,
 }
 
-export function createCaptureUiStore(): CaptureUiStore {
+export function createCaptureUiStore(
+  drafts: ReviewDraftStorage | null = null
+): CaptureUiStore {
   let state = createInitialState()
+  // The page the review form was opened on.
+  let draftPage = ""
   const listeners = new Set<() => void>()
   let pendingReviewCount = 0
 
@@ -34,12 +39,34 @@ export function createCaptureUiStore(): CaptureUiStore {
     notify()
   }
 
+  // What a new review form starts with: what was left unsent on this page, or nothing.
+  const startDraft = (): Pick<
+    CaptureUiState,
+    "draftRestored" | "reviewDraft" | "sendRetrying"
+  > => {
+    draftPage = drafts?.currentPage() ?? ""
+    const restored = drafts?.load(draftPage) ?? null
+    const reporter = loadReporterIdentity()
+    return {
+      draftRestored: restored !== null,
+      reviewDraft: {
+        title: restored?.title ?? "",
+        description: restored?.description ?? "",
+        priority: restored?.priority ?? DEFAULT_PRIORITY,
+        category: restored?.category ?? "",
+        visibility: BUG_REPORT_VISIBILITY_OPTIONS.private,
+        reporterName: restored?.reporterName || reporter.name,
+        reporterEmail: restored?.reporterEmail || reporter.email,
+      },
+      sendRetrying: false,
+    }
+  }
+
   const showReview = (input: {
     media: CapturedMedia
     warnings: string[]
     summary: CaptureDebuggerSummary
   }) => {
-    const reporter = loadReporterIdentity()
     patchState({
       overlayOpen: true,
       recordingDockOpen: false,
@@ -54,15 +81,7 @@ export function createCaptureUiStore(): CaptureUiStore {
       summary: input.summary,
       shareUrl: "",
       copyLabel: "Copy Link",
-      reviewDraft: {
-        title: "",
-        description: "",
-        priority: DEFAULT_PRIORITY,
-        category: "",
-        visibility: BUG_REPORT_VISIBILITY_OPTIONS.private,
-        reporterName: reporter.name,
-        reporterEmail: reporter.email,
-      },
+      ...startDraft(),
       reviewFormKey: input.media.objectUrl,
     })
   }
@@ -110,6 +129,7 @@ export function createCaptureUiStore(): CaptureUiStore {
     },
     showReview,
     showSuccess: (shareUrl) => {
+      drafts?.clear(draftPage)
       patchState({
         overlayOpen: true,
         recordingDockOpen: false,
@@ -143,7 +163,6 @@ export function createCaptureUiStore(): CaptureUiStore {
         return
       }
 
-      const reporter = loadReporterIdentity()
       pendingReviewCount += 1
       patchState({
         overlayOpen: true,
@@ -159,15 +178,7 @@ export function createCaptureUiStore(): CaptureUiStore {
         summary: { ...DEFAULT_SUMMARY },
         shareUrl: "",
         copyLabel: "Copy Link",
-        reviewDraft: {
-          title: "",
-          description: "",
-          priority: DEFAULT_PRIORITY,
-          category: "",
-          visibility: BUG_REPORT_VISIBILITY_OPTIONS.private,
-          reporterName: reporter.name,
-          reporterEmail: reporter.email,
-        },
+        ...startDraft(),
         reviewFormKey: `screenshot-${pendingReviewCount}`,
       })
     },
@@ -208,6 +219,13 @@ export function createCaptureUiStore(): CaptureUiStore {
         },
       })
     },
+    saveDraft: (draft) => {
+      drafts?.save(draftPage, draft)
+    },
+    discardDraft: () => {
+      drafts?.clear(draftPage)
+      patchState({ draftRestored: false })
+    },
     destroy: () => {
       state = createInitialState()
       listeners.clear()
@@ -224,6 +242,8 @@ function createInitialState(): CaptureUiState {
     screenshotStatus: "idle",
     screenshotAspectRatio: null,
     errorMessage: null,
+    sendRetrying: false,
+    draftRestored: false,
     recordingStartedAt: null,
     warnings: [],
     summary: { ...DEFAULT_SUMMARY },

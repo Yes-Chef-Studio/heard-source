@@ -13,6 +13,9 @@
   "routes": [{ "pattern": "heard.yeschef-dev.fyi", "custom_domain": true }],
   "observability": { "enabled": true },
 
+  // Every minute: is the App container answering? If it froze, restart it (src/app-health.ts).
+  "triggers": { "crons": ["* * * * *"] },
+
   // The widget's script files. Served from Cloudflare's edge without running the Worker, so client
   // sites never wait for the App container. Filled by `npm run assets`; headers in assets/_headers.
   "assets": { "directory": "./assets" },

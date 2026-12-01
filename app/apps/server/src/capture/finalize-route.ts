@@ -66,7 +66,7 @@ export async function handleCaptureFinalize(input: {
         })
       }
 
-      await verifyCaptureFinalizeToken({
+      verifyCaptureFinalizeToken({
         keyId: authorization.publicKeyId,
         origin: authorization.origin,
         reportId: requestBody.id,

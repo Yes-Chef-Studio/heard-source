@@ -23,6 +23,21 @@ The site check is cached at the edge for ten minutes (`src/site-check-cache.ts`)
 key's allowed sites, load the page once, wait two minutes, then load it again. Submissions always use the
 current list.
 
+The App also remembers the answers itself (`src/site-answers.ts`), so visitors of client sites don't
+wake it or wait on it. Changing a project in the dashboard clears them. After changing a key directly in the
+database, a site can keep its old answer for up to a day.
+
+## If it freezes
+
+Every minute a cron asks both programs in the App container for an answer. After two failed checks in a row the
+container is killed and started anew: about three minutes in all (`src/app-health.ts`). With the
+GitHub secret `ALERT_WEBHOOK_URL` set (a Slack incoming webhook), Heard also says so there.
+
+`GET /api/health` answers 200 or 503 from the last check, without waking the container, for an outside
+uptime monitor. Don't point one at `/login`: that would keep the container awake all month.
+
+To restart by hand: GitHub, Actions tab, "Deploy to Cloudflare", Run workflow (about 12 minutes).
+
 ## Deploying
 
 Merging to `main` deploys automatically: the **Heard** checks run, then **Deploy to Cloudflare**
@@ -37,6 +52,7 @@ migrates the database, builds both images and deploys. To redeploy by hand: GitH
 | `CLOUDFLARE_ACCOUNT_ID` | Yes Chef's Cloudflare account |
 | `DATABASE_URL` | Neon connection string (pooling off) |
 | `STORAGE_ACCESS_KEY_ID`, `STORAGE_SECRET_ACCESS_KEY` | R2 API token for the `heard` bucket |
+| `ALERT_WEBHOOK_URL` | Optional. Slack incoming webhook told when Heard goes down or comes back |
 | `BETTER_AUTH_SECRET`, `CAPTURE_SUBMIT_TOKEN_SECRET`, `RENDERER_SECRET` | Random; changing `BETTER_AUTH_SECRET` signs everyone out |
 
 The deploy copies these into the Worker as secrets; the Worker passes them to the containers.

@@ -198,6 +198,7 @@ export async function assertBugReportAccessById(input: {
       organizationId: true,
       submissionStatus: true,
       visibility: true,
+      archivedAt: true,
     },
   })
 
@@ -221,6 +222,7 @@ export async function assertBugReportAccessById(input: {
   if (
     !shouldExposeBugReportToViewer({
       canAccessUnready,
+      archived: report.archivedAt !== null,
       submissionStatus,
     })
   ) {

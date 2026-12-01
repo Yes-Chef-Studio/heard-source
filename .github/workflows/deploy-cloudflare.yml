@@ -65,6 +65,8 @@ jobs:
           STORAGE_ACCESS_KEY_ID: ${{ secrets.STORAGE_ACCESS_KEY_ID }}
           STORAGE_SECRET_ACCESS_KEY: ${{ secrets.STORAGE_SECRET_ACCESS_KEY }}
           ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          # Optional: where to say that Heard is down (a Slack incoming webhook).
+          ALERT_WEBHOOK_URL: ${{ secrets.ALERT_WEBHOOK_URL }}
         run: |
           umask 077
           jq -n \
@@ -75,7 +77,8 @@ jobs:
             --arg STORAGE_ENDPOINT "https://${ACCOUNT_ID}.r2.cloudflarestorage.com" \
             --arg STORAGE_ACCESS_KEY_ID "$STORAGE_ACCESS_KEY_ID" \
             --arg STORAGE_SECRET_ACCESS_KEY "$STORAGE_SECRET_ACCESS_KEY" \
-            '$ARGS.named' > "$RUNNER_TEMP/secrets.json"
+            --arg ALERT_WEBHOOK_URL "$ALERT_WEBHOOK_URL" \
+            '$ARGS.named | if .ALERT_WEBHOOK_URL == "" then del(.ALERT_WEBHOOK_URL) else . end' > "$RUNNER_TEMP/secrets.json"
 
       - name: Deploy
         working-directory: app/deploy/cloudflare

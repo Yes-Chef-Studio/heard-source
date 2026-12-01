@@ -36,6 +36,7 @@ export const getBugReportById = o
       with: {
         reporter: true,
         organization: true,
+        archivedBy: { columns: { name: true } },
       },
     })
 
@@ -80,6 +81,13 @@ export const getBugReportById = o
       canEdit,
       deviceInfo: report.deviceInfo,
       metadata: report.metadata,
+      // Only the team can open an archived ticket.
+      archived: report.archivedAt
+        ? {
+            at: report.archivedAt.toISOString(),
+            by: report.archivedBy?.name ?? null,
+          }
+        : null,
       createdAt: report.createdAt.toISOString(),
       updatedAt: report.updatedAt.toISOString(),
       reporter: report.reporterName

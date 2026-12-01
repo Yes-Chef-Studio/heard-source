@@ -220,15 +220,6 @@ export function isExpiringSignedUrl(url: string): boolean {
   }
 }
 
-export async function removeCaptureArtifactEventually(
-  captureKey: string
-): Promise<void> {
-  await removeArtifactEventually({
-    artifactKind: "capture",
-    objectKey: captureKey,
-  })
-}
-
 export async function removeArtifactEventually(input: {
   artifactKind: BugReportArtifactKind
   objectKey: string

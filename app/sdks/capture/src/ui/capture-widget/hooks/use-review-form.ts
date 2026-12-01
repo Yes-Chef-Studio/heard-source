@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react"
+import { useEffect, useMemo, useRef, useState } from "react"
 import type { CaptureSubmissionDraft } from "../../../types"
 import type { ReviewDraftErrors } from "../utils/review-form-schema"
 import {
@@ -21,6 +21,8 @@ const INITIAL_TOUCHED_STATE: ReviewDraftTouched = {
 
 export function useReviewForm(input: {
   initialDraft: CaptureSubmissionDraft
+  // Called after the reviewer changes something.
+  onChange: (draft: CaptureSubmissionDraft) => void
   onSubmit: (draft: CaptureSubmissionDraft) => Promise<void> | void
 }): {
   draft: CaptureSubmissionDraft
@@ -31,9 +33,20 @@ export function useReviewForm(input: {
   ) => void
   touchField: (field: ReviewDraftField) => void
   handleSubmit: (event: React.FormEvent<HTMLFormElement>) => void
+  // Empties the form, except for who it is from.
+  clear: () => void
 } {
   const [draft, setDraft] = useState(input.initialDraft)
   const [touched, setTouched] = useState(INITIAL_TOUCHED_STATE)
+
+  const onChangeRef = useRef(input.onChange)
+  onChangeRef.current = input.onChange
+  const savedDraftRef = useRef(draft)
+  useEffect(() => {
+    if (savedDraftRef.current === draft) return
+    savedDraftRef.current = draft
+    onChangeRef.current(draft)
+  }, [draft])
 
   const errors = useMemo(() => {
     return validateReviewDraft(draft) ?? {}
@@ -96,7 +109,19 @@ export function useReviewForm(input: {
     input.onSubmit(trimReviewDraftForSubmission(draft))
   }
 
+  const clear = (): void => {
+    setDraft((currentDraft) => ({
+      ...currentDraft,
+      category: "",
+      description: "",
+      priority: "",
+      title: "",
+    }))
+    setTouched(INITIAL_TOUCHED_STATE)
+  }
+
   return {
+    clear,
     draft,
     handleSubmit,
     setFieldValue,

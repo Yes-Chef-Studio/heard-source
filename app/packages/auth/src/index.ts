@@ -213,6 +213,8 @@ export const auth = betterAuth({
   plugins: [
     admin(),
     organization({
+      // Deleting an organization would delete every ticket in it.
+      disableOrganizationDeletion: true,
       sendInvitationEmail: async (data) => {
         await sendOrganizationInvitationEmail({
           email: data.email,

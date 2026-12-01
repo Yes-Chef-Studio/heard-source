@@ -76,6 +76,8 @@ export const SORT_OPTIONS: Array<{ value: BugReportSort; label: string }> = [
 ]
 
 export interface DashboardFilters {
+  // Shows archived tickets instead, whatever their status.
+  archived: boolean
   statuses: BugReportStatus[]
   priorities: Priority[]
   categories: CategoryFilter[]
@@ -90,6 +92,7 @@ export interface DashboardFilters {
 }
 
 export const EMPTY_FILTERS: DashboardFilters = {
+  archived: false,
   statuses: [...OPEN_STATUS_VALUES],
   priorities: [],
   categories: [],
@@ -110,7 +113,7 @@ export function isDefaultStatusFilter(statuses: BugReportStatus[]): boolean {
 
 export function countActiveFilters(filters: DashboardFilters): number {
   return (
-    (isDefaultStatusFilter(filters.statuses) ? 0 : 1) +
+    (!filters.archived && isDefaultStatusFilter(filters.statuses) ? 0 : 1) +
     filters.priorities.length +
     filters.categories.length +
     filters.visibilities.length +

@@ -6,6 +6,7 @@ describe("shouldExposeBugReportToViewer", () => {
     expect(
       shouldExposeBugReportToViewer({
         canAccessUnready: false,
+        archived: false,
         submissionStatus: "ready",
       })
     ).toBeTrue()
@@ -15,6 +16,7 @@ describe("shouldExposeBugReportToViewer", () => {
     expect(
       shouldExposeBugReportToViewer({
         canAccessUnready: false,
+        archived: false,
         submissionStatus: "failed",
       })
     ).toBeFalse()
@@ -24,8 +26,19 @@ describe("shouldExposeBugReportToViewer", () => {
     expect(
       shouldExposeBugReportToViewer({
         canAccessUnready: true,
+        archived: false,
         submissionStatus: "failed",
       })
+    ).toBeTrue()
+  })
+
+  it("hides archived reports from external viewers, not from the team", () => {
+    const archived = { archived: true, submissionStatus: "ready" }
+    expect(
+      shouldExposeBugReportToViewer({ ...archived, canAccessUnready: false })
+    ).toBeFalse()
+    expect(
+      shouldExposeBugReportToViewer({ ...archived, canAccessUnready: true })
     ).toBeTrue()
   })
 })

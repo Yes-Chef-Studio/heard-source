@@ -208,13 +208,13 @@ export function createCaptureFinalizeToken(input: {
   }
 }
 
-export async function verifyCaptureFinalizeToken(input: {
+export function verifyCaptureFinalizeToken(input: {
   keyId: string
   now?: number
   origin: string
   reportId: string
   token: string
-}): Promise<void> {
+}): void {
   const secret = env.CAPTURE_SUBMIT_TOKEN_SECRET
   if (!secret) {
     return
@@ -267,11 +267,8 @@ export async function verifyCaptureFinalizeToken(input: {
     })
   }
 
-  await consumeCaptureSubmitToken({
-    expiresAt: payload.exp,
-    jti: payload.jti,
-    now,
-  })
+  // Heard: not used up, unlike a submit token. It only works for this one report, and finalizing
+  // that twice is harmless; a widget that never got the first answer has to be able to ask again.
 }
 
 export async function verifyTurnstileToken(input: {

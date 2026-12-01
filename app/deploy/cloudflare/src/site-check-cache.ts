@@ -5,7 +5,7 @@
 // sleeping container to wake). An answer is kept for ten minutes. Once it is a minute old it is
 // still used, and refreshed in the background, so a change to a key's site list shows up from the
 // next visit. This only decides whether the tab appears: every submission is checked by the API.
-export const SITE_CHECK_PATH = "/api/embed/site-check"
+import { SITE_CHECK_PATH } from "./site-answers"
 
 const KEEP_SECONDS = 600
 const FRESH_MS = 60_000

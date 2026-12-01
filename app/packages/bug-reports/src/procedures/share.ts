@@ -22,7 +22,7 @@ import {
   normalizeCategory,
 } from "@crikket/shared/constants/categories"
 import { ORPCError } from "@orpc/server"
-import { and, asc, count, desc, eq, inArray, sql } from "drizzle-orm"
+import { and, asc, count, desc, eq, inArray, isNull, sql } from "drizzle-orm"
 import { nanoid } from "nanoid"
 import { z } from "zod"
 import { createNotification } from "../lib/notifications"
@@ -78,9 +78,10 @@ async function requireProjectByToken(token: string) {
   return project
 }
 
-const readyReport = eq(
-  bugReport.submissionStatus,
-  BUG_REPORT_SUBMISSION_STATUS_OPTIONS.ready
+// Archived tickets leave the client link: no list entry, page, count or new comments.
+const visibleReport = and(
+  eq(bugReport.submissionStatus, BUG_REPORT_SUBMISSION_STATUS_OPTIONS.ready),
+  isNull(bugReport.archivedAt)
 )
 
 // Tickets the Yes Chef team leave themselves (reporter email on the team's domain, or filed from
@@ -104,7 +105,7 @@ async function requireReportInProject(projectId: string, reportId: string) {
       and(
         eq(bugReport.id, reportId),
         eq(bugReport.capturePublicKeyId, projectId),
-        readyReport,
+        visibleReport,
         leftByClient
       )
     )
@@ -150,7 +151,7 @@ export const getSharedProject = o
       .where(
         and(
           eq(bugReport.capturePublicKeyId, project.id),
-          readyReport,
+          visibleReport,
           leftByClient
         )
       )
@@ -180,7 +181,7 @@ export const listSharedReports = o
       .where(
         and(
           eq(bugReport.capturePublicKeyId, project.id),
-          readyReport,
+          visibleReport,
           leftByClient,
           input.status
             ? inArray(bugReport.status, statusesForClientStatus(input.status))

@@ -1,6 +1,7 @@
 import { createRoot } from "react-dom/client"
 import { CaptureWidgetRoot } from "./capture-widget/capture-widget-root"
 import { applyLauncherColor } from "./launcher-color"
+import { createReviewDraftStorage } from "./review-draft-storage"
 import { createCaptureUiStore } from "./store/capture-ui-store"
 import type { CaptureUiCallbacks, MountedCaptureUi } from "./types"
 
@@ -12,7 +13,9 @@ export function mountCaptureUi(
   callbacks: CaptureUiCallbacks,
   // The project's tab colour (#rrggbb), or null for the default.
   color: string | null = null,
-  hideLauncher = false
+  hideLauncher = false,
+  // The capture key, which unsent reports are kept under.
+  key = ""
 ): MountedCaptureUi {
   const hostElement = document.createElement("div")
   // Heard: excluded from DOM snapshots (see media/capture-snapshot.ts).
@@ -32,7 +35,7 @@ export function mountCaptureUi(
   target.append(hostElement)
 
   const reactRoot = createRoot(container)
-  const store = createCaptureUiStore()
+  const store = createCaptureUiStore(createReviewDraftStorage(key))
   reactRoot.render(
     <CaptureWidgetRoot callbacks={callbacks} store={store} zIndex={zIndex} />
   )

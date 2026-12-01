@@ -10,7 +10,6 @@ import { PAGE_SIZE, useBugReportsData } from "../../_hooks/use-bug-reports-data"
 import { useBugReportsFilters } from "../../_hooks/use-bug-reports-filters"
 import { BugReportCard } from "./bug-report-card"
 import { BugReportsBulkActions } from "./bug-reports-bulk-actions"
-import { BugReportsDeleteDialogs } from "./bug-reports-delete-dialogs"
 import { BugReportsToolbar } from "./bug-reports-toolbar"
 
 // With projectId, shows one project's reports ("none" = reports with no project).
@@ -57,6 +56,7 @@ export function BugReportsList({ projectId }: { projectId?: string } = {}) {
         onPriorityChange={filtersState.setPriority}
         onReporterChange={filtersState.setReporter}
         onSearchChange={filtersState.setSearchValue}
+        onShowArchived={filtersState.showArchived}
         onSortChange={filtersState.setSort}
         onStatusesChange={filtersState.setStatuses}
         onToggleBrowser={filtersState.toggleBrowser}
@@ -71,6 +71,7 @@ export function BugReportsList({ projectId }: { projectId?: string } = {}) {
       <SelectionActionBar
         actions={
           <BugReportsBulkActions
+            archived={filtersState.filters.archived}
             bulkCategory={actionsState.bulkCategory}
             bulkPriority={actionsState.bulkPriority}
             bulkStatus={actionsState.bulkStatus}
@@ -78,12 +79,17 @@ export function BugReportsList({ projectId }: { projectId?: string } = {}) {
             bulkVisibility={actionsState.bulkVisibility}
             isMutating={actionsState.isMutating}
             onApplyUpdates={actionsState.handleBulkUpdate}
+            onArchive={() =>
+              actionsState.archiveMutation.mutate(actionsState.selectedIdList)
+            }
             onBulkCategoryChange={actionsState.setBulkCategory}
             onBulkPriorityChange={actionsState.setBulkPriority}
             onBulkStatusChange={actionsState.setBulkStatus}
             onBulkTagsChange={actionsState.setBulkTagsInput}
             onBulkVisibilityChange={actionsState.setBulkVisibility}
-            onRequestBulkDelete={() => actionsState.setBulkDeleteOpen(true)}
+            onRestore={() =>
+              actionsState.restoreMutation.mutate(actionsState.selectedIdList)
+            }
           />
         }
         onClearSelection={actionsState.clearSelection}
@@ -156,8 +162,9 @@ export function BugReportsList({ projectId }: { projectId?: string } = {}) {
               isChecked={actionsState.selectedIds.has(report.id)}
               isMutating={actionsState.isMutating}
               key={report.id}
+              onArchive={() => actionsState.archiveMutation.mutate([report.id])}
               onReportUpdated={refetchAll}
-              onRequestDelete={() => actionsState.setDeleteReportId(report.id)}
+              onRestore={() => actionsState.restoreMutation.mutate([report.id])}
               onRetryDebuggerIngestion={() =>
                 actionsState.retryIngestionMutation.mutate(report.id)
               }
@@ -183,31 +190,6 @@ export function BugReportsList({ projectId }: { projectId?: string } = {}) {
       ) : null}
 
       <div aria-hidden className="h-1 w-full" ref={loadMoreRef} />
-
-      <BugReportsDeleteDialogs
-        bulkDeleteOpen={actionsState.bulkDeleteOpen}
-        deleteReportId={actionsState.deleteReportId}
-        isBulkDeleteLoading={actionsState.bulkDeleteMutation.isPending}
-        isSingleDeleteLoading={actionsState.deleteMutation.isPending}
-        onBulkDeleteConfirm={actionsState.handleBulkDelete}
-        onBulkDeleteOpenChange={actionsState.setBulkDeleteOpen}
-        onSingleDeleteConfirm={async () => {
-          if (!actionsState.deleteReportId) {
-            return
-          }
-
-          await actionsState.deleteMutation.mutateAsync(
-            actionsState.deleteReportId
-          )
-          actionsState.setDeleteReportId(null)
-        }}
-        onSingleDeleteOpenChange={(open) => {
-          if (!open) {
-            actionsState.setDeleteReportId(null)
-          }
-        }}
-        selectedCount={actionsState.selectedCount}
-      />
     </div>
   )
 }

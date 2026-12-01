@@ -109,6 +109,7 @@ export function useCaptureUiHandlers(
         input.store.patchState({
           errorMessage: null,
           reviewDraft: draft,
+          sendRetrying: false,
         })
 
         return Promise.resolve(prepareOptions?.())
@@ -118,7 +119,14 @@ export function useCaptureUiHandlers(
           })
           .finally(() => {
             setIsSubmitPending(false)
+            input.store.patchState({ sendRetrying: false })
           })
+      },
+      onDraftChange: (draft) => {
+        input.store.saveDraft(draft)
+      },
+      onDiscardDraft: () => {
+        input.store.discardDraft()
       },
       onCancel: () => {
         input.callbacks.onOpenChooser("restart")

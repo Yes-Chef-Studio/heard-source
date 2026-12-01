@@ -1,9 +1,18 @@
 import {
+  ArtifactUploadError,
   buildDebuggerArtifactForUpload,
   type DirectUploadTarget,
   uploadArtifactToStorage,
 } from "@crikket/capture-core/upload/client"
 import type { CaptureSubmitRequest, CaptureSubmitResult } from "../types"
+import {
+  createRetrier,
+  failureForStatus,
+  type Retrier,
+  SendError,
+  sendRequest,
+  UNREACHABLE_MESSAGE,
+} from "./retry"
 import { runTurnstileChallenge } from "./turnstile"
 
 const ABSOLUTE_HTTP_URL_REGEX = /^https?:\/\//
@@ -13,6 +22,12 @@ const FILE_SIZE_LIMIT_MESSAGE =
   "This recording is too large to upload reliably. Retry with a shorter recording or a screenshot."
 // The server's submit tokens last five minutes; one fetched ahead of time is used for four.
 const PREPARED_TOKEN_MAX_AGE_MS = 4 * 60 * 1000
+// Long enough for a sleeping server to wake up and answer.
+const TOKEN_TIMEOUT_MS = 30_000
+const UPLOAD_SESSION_TIMEOUT_MS = 30_000
+const FINALIZE_TIMEOUT_MS = 60_000
+// The server's finalize tokens last fifteen minutes.
+const UNFINISHED_MAX_AGE_MS = 14 * 60 * 1000
 
 type CaptureConfig = CaptureSubmitRequest["config"]
 
@@ -79,20 +94,54 @@ function takePreparedSubmitToken(
     : Promise.resolve(null)
 }
 
+type UploadSession = ReturnType<typeof parseUploadSessionPayload>
+
+// A submission that got as far as an upload session and then failed. Sending the same report again
+// carries on with it: if the first attempt was saved after all and only the answer got lost, that
+// is found out instead of a second ticket being made.
+interface UnfinishedSubmission {
+  fingerprint: string
+  session: UploadSession
+  startedAt: number
+}
+
+let unfinished: UnfinishedSubmission | null = null
+
+// Two attempts with the same fingerprint are the same report: same capture, same words.
+function fingerprintOf(request: CaptureSubmitRequest): string | null {
+  const { report } = request
+  if (!report.captureId) return null
+  return JSON.stringify([
+    tokenScope(request.config),
+    report.captureId,
+    report.captureType,
+    report.media.type,
+    report.title,
+    report.description,
+    report.priority,
+    report.category ?? null,
+    report.reporter ?? null,
+  ])
+}
+
+function findUnfinished(fingerprint: string | null): UploadSession | null {
+  return unfinished !== null &&
+    unfinished.fingerprint === fingerprint &&
+    Date.now() - unfinished.startedAt < UNFINISHED_MAX_AGE_MS
+    ? unfinished.session
+    : null
+}
+
 export function resetSubmitTransportState(): void {
   preparedToken = null
+  unfinished = null
 }
 
 export async function defaultSubmitTransport(
   request: CaptureSubmitRequest
 ): Promise<CaptureSubmitResult> {
   const uploadSessionRequest = buildUploadSessionRequest(request)
-  const uploadSessionUrl = `${request.config.host}${resolveUploadSessionPath(
-    request.config.submitPath
-  )}`
-  const finalizeUrl = `${request.config.host}${resolveFinalizePath(
-    request.config.submitPath
-  )}`
+  const retry = createRetrier((state) => request.onProgress?.(state))
   // Compressing the activity log needs nothing from the server, so it runs alongside the first
   // requests instead of between the two uploads.
   const debuggerArtifactReady = buildDebuggerArtifactForUpload(
@@ -101,95 +150,187 @@ export async function defaultSubmitTransport(
   // Reported where it is awaited below; if an earlier step fails first, not at all.
   debuggerArtifactReady.catch(() => undefined)
 
-  const createUploadSession = (token: string | undefined) =>
-    fetch(uploadSessionUrl, {
-      method: "POST",
-      headers: {
-        ...(token ? { "x-crikket-capture-token": token } : undefined),
-        "content-type": "application/json",
-        "x-crikket-public-key": request.config.key,
+  const fingerprint = fingerprintOf(request)
+  const startSession = async (): Promise<UploadSession> => {
+    const session = await createUploadSession(
+      request,
+      uploadSessionRequest,
+      retry
+    )
+    unfinished = fingerprint
+      ? { fingerprint, session, startedAt: Date.now() }
+      : null
+    return session
+  }
+  const finish = (session: UploadSession) =>
+    uploadAndFinalize(request, session, debuggerArtifactReady, retry)
+
+  let result: CaptureSubmitResult
+  try {
+    result = await finish(findUnfinished(fingerprint) ?? (await startSession()))
+  } catch (error) {
+    if (!(error instanceof SendError && error.failure === "stale-session")) {
+      throw error
+    }
+    unfinished = null
+    result = await finish(await startSession())
+  }
+  unfinished = null
+  return result
+}
+
+async function createUploadSession(
+  request: CaptureSubmitRequest,
+  body: ReturnType<typeof buildUploadSessionRequest>,
+  retry: Retrier
+): Promise<UploadSession> {
+  const url = `${request.config.host}${resolveUploadSessionPath(
+    request.config.submitPath
+  )}`
+  const post = (token: string | undefined) =>
+    sendRequest(
+      url,
+      {
+        method: "POST",
+        headers: {
+          ...(token ? { "x-crikket-capture-token": token } : undefined),
+          "content-type": "application/json",
+          "x-crikket-public-key": request.config.key,
+        },
+        body: JSON.stringify(body),
+        credentials: "omit",
+        mode: "cors",
       },
-      body: JSON.stringify(uploadSessionRequest),
-      credentials: "omit",
-      mode: "cors",
-    })
-
-  const prepared = await takePreparedSubmitToken(request.config)
-  let uploadSessionResponse = await createUploadSession(
-    prepared ? prepared.token : await fetchCaptureSubmitToken(request)
-  )
-  if (prepared && uploadSessionResponse.status === 401) {
-    // The token fetched ahead of time was turned down (expired, say): get one now.
-    uploadSessionResponse = await createUploadSession(
-      await fetchCaptureSubmitToken(request)
+      UPLOAD_SESSION_TIMEOUT_MS
     )
-  }
 
-  const uploadSessionPayload = await parseResponsePayload(uploadSessionResponse)
-  if (!uploadSessionResponse.ok) {
-    throw new Error(
-      getResponseErrorMessage(
-        uploadSessionPayload,
-        uploadSessionResponse.status
-      )
+  // A token is good for one request, so every attempt gets its own.
+  let prepared = await takePreparedSubmitToken(request.config)
+  return retry(async () => {
+    const early = prepared
+    prepared = null
+    let response = await post(
+      early ? early.token : await fetchCaptureSubmitToken(request)
     )
-  }
+    if (early && response.status === 401) {
+      // The token fetched ahead of time was turned down (expired, say): get one now.
+      response = await post(await fetchCaptureSubmitToken(request))
+    }
 
-  const uploadSession = parseUploadSessionPayload(uploadSessionPayload)
+    const payload = await parseResponsePayload(response)
+    if (!response.ok) throw toSendError(payload, response.status)
+    return parseUploadSessionPayload(payload)
+  })
+}
+
+async function uploadAndFinalize(
+  request: CaptureSubmitRequest,
+  session: UploadSession,
+  debuggerArtifactReady: ReturnType<typeof buildDebuggerArtifactForUpload>,
+  retry: Retrier
+): Promise<CaptureSubmitResult> {
   // The picture and the activity log go to storage side by side rather than one after the other.
   const [, debuggerArtifact] = await Promise.all([
-    uploadArtifactToStorage(uploadSession.captureUpload, request.report.media),
+    retry(() => upload(session.captureUpload, request.report.media)),
     debuggerArtifactReady.then(async (artifact) => {
-      if (uploadSession.debuggerUpload && artifact) {
-        await uploadArtifactToStorage(
-          uploadSession.debuggerUpload,
-          artifact.blob,
-          {
+      const target = session.debuggerUpload
+      if (target && artifact) {
+        await retry(() =>
+          upload(target, artifact.blob, {
             contentEncoding: artifact.contentEncoding,
-          }
+          })
         )
       }
       return artifact
     }),
   ])
 
-  const response = await fetch(finalizeUrl, {
-    method: "POST",
-    headers: {
-      ...(uploadSession.finalizeToken
-        ? { "x-crikket-capture-finalize-token": uploadSession.finalizeToken }
-        : undefined),
-      "content-type": "application/json",
-      "x-crikket-public-key": request.config.key,
-    },
-    body: JSON.stringify({
-      id: uploadSession.bugReportId,
-      captureContentType:
-        request.report.media.type ||
-        (request.report.captureType === "screenshot"
-          ? "image/png"
-          : "video/webm"),
-      captureSizeBytes: request.report.media.size,
-      debuggerContentEncoding: debuggerArtifact?.contentEncoding,
-      debuggerSizeBytes: debuggerArtifact?.blob.size,
-    }),
-    credentials: "omit",
-    mode: "cors",
+  const finalizeUrl = `${request.config.host}${resolveFinalizePath(
+    request.config.submitPath
+  )}`
+  const payload = await retry(async () => {
+    const response = await sendRequest(
+      finalizeUrl,
+      {
+        method: "POST",
+        headers: {
+          ...(session.finalizeToken
+            ? { "x-crikket-capture-finalize-token": session.finalizeToken }
+            : undefined),
+          "content-type": "application/json",
+          "x-crikket-public-key": request.config.key,
+        },
+        body: JSON.stringify({
+          id: session.bugReportId,
+          captureContentType:
+            request.report.media.type ||
+            (request.report.captureType === "screenshot"
+              ? "image/png"
+              : "video/webm"),
+          captureSizeBytes: request.report.media.size,
+          debuggerContentEncoding: debuggerArtifact?.contentEncoding,
+          debuggerSizeBytes: debuggerArtifact?.blob.size,
+        }),
+        credentials: "omit",
+        mode: "cors",
+      },
+      FINALIZE_TIMEOUT_MS
+    )
+    const body = await parseResponsePayload(response)
+    if (!response.ok) {
+      // Expired, unknown, or its upload is missing: nothing was saved under this session.
+      const stale = [400, 401, 404].includes(response.status)
+      throw toSendError(body, response.status, stale)
+    }
+    // The reporter is only told it was sent if Heard itself says so: a proxy or a captive portal
+    // can answer 200 to anything.
+    if (!resolveString(body, ["id", "reportId"])) {
+      throw new SendError(UNREACHABLE_MESSAGE, "unavailable")
+    }
+    return body
   })
-
-  const responsePayload = await parseResponsePayload(response)
-  if (!response.ok) {
-    throw new Error(getResponseErrorMessage(responsePayload, response.status))
-  }
 
   return {
     shareUrl: resolveShareUrl(
       request.config.host,
-      resolveString(responsePayload, ["shareUrl", "url"])
+      resolveString(payload, ["shareUrl", "url"])
     ),
-    reportId: resolveString(responsePayload, ["id", "reportId"]),
-    raw: responsePayload,
+    reportId: resolveString(payload, ["id", "reportId"]),
+    raw: payload,
   }
+}
+
+async function upload(
+  ...args: Parameters<typeof uploadArtifactToStorage>
+): Promise<void> {
+  try {
+    await uploadArtifactToStorage(...args)
+  } catch (error) {
+    if (!(error instanceof ArtifactUploadError)) throw error
+    if (error.status === undefined) {
+      throw new SendError(UNREACHABLE_MESSAGE, "unavailable", error)
+    }
+    const failure = failureForStatus(error.status)
+    throw new SendError(
+      failure === "unavailable" ? UNREACHABLE_MESSAGE : error.message,
+      failure === "refused" ? "stale-session" : failure,
+      error
+    )
+  }
+}
+
+function toSendError(
+  payload: unknown,
+  status: number,
+  staleSession = false
+): SendError {
+  const failure = staleSession ? "stale-session" : failureForStatus(status)
+  // Without a message of Heard's own, it came from something in front of it.
+  const message =
+    failure === "unavailable" && !resolveString(payload, ["message", "error"])
+      ? UNREACHABLE_MESSAGE
+      : getResponseErrorMessage(payload, status)
+  return new SendError(message, failure)
 }
 
 function buildUploadSessionRequest(request: CaptureSubmitRequest): {
@@ -246,18 +387,22 @@ async function requestSubmitToken(
   turnstileToken: string | undefined
 ): Promise<SubmitTokenOutcome> {
   const tokenUrl = `${config.host}${resolveCaptureTokenPath(config.submitPath)}`
-  const response = await fetch(tokenUrl, {
-    method: "POST",
-    headers: {
-      "content-type": "application/json",
-      "x-crikket-public-key": config.key,
+  const response = await sendRequest(
+    tokenUrl,
+    {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        "x-crikket-public-key": config.key,
+      },
+      body: JSON.stringify(
+        turnstileToken ? { turnstileToken } : { turnstileToken: undefined }
+      ),
+      credentials: "omit",
+      mode: "cors",
     },
-    body: JSON.stringify(
-      turnstileToken ? { turnstileToken } : { turnstileToken: undefined }
-    ),
-    credentials: "omit",
-    mode: "cors",
-  })
+    TOKEN_TIMEOUT_MS
+  )
 
   if (
     response.status === 404 ||
@@ -282,7 +427,7 @@ async function requestSubmitToken(
     return { kind: "challenge", siteKey: challenge.siteKey }
   }
 
-  throw new Error(getResponseErrorMessage(responsePayload, response.status))
+  throw toSendError(responsePayload, response.status)
 }
 
 async function fetchCaptureSubmitToken(

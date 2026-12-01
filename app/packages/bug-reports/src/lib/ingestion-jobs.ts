@@ -36,6 +36,8 @@ type BugReportIngestionJobStatus =
 interface QueueBugReportIngestionJobInput {
   bugReportId: string
   organizationId: string
+  // How long the scheduled pass leaves it alone. Not at all by default.
+  delayMs?: number
 }
 
 interface ProcessBugReportIngestionJobInput {
@@ -97,16 +99,19 @@ export async function retryBugReportDebuggerIngestion(input: {
 }
 
 export async function queueBugReportIngestionJob(
-  input: QueueBugReportIngestionJobInput
+  input: QueueBugReportIngestionJobInput,
+  // Pass a transaction to queue the job together with what it is for.
+  connection: Pick<typeof db, "insert"> = db
 ): Promise<{ jobId: string }> {
   const jobId = nanoid(16)
 
-  await db.insert(bugReportIngestionJob).values({
+  await connection.insert(bugReportIngestionJob).values({
     id: jobId,
     bugReportId: input.bugReportId,
     organizationId: input.organizationId,
     jobType: BUG_REPORT_INGESTION_JOB_TYPE,
     status: "pending",
+    nextAttemptAt: new Date(Date.now() + (input.delayMs ?? 0)),
   })
 
   return { jobId }
@@ -156,7 +161,6 @@ export async function processBugReportIngestionJob(
       debuggerIngestionStatus:
         BUG_REPORT_DEBUGGER_INGESTION_STATUS_OPTIONS.processing,
       debuggerIngestionError: null,
-      submissionStatus: BUG_REPORT_SUBMISSION_STATUS_OPTIONS.processing,
       updatedAt: new Date(),
     })
     .where(eq(bugReport.id, report.id))
@@ -405,13 +409,15 @@ async function markBugReportIngestionJobFailure(input: {
     Date.now() + calculateBugReportIngestionRetryDelayMs(input.attempts)
   )
 
+  // Heard: only the activity log is missing. The report itself is complete, so it stays (or, if
+  // the server stopped while it was being sent, becomes) ready for the team and the client.
   await db
     .update(bugReport)
     .set({
       debuggerIngestionStatus:
         BUG_REPORT_DEBUGGER_INGESTION_STATUS_OPTIONS.failed,
       debuggerIngestionError: input.error,
-      submissionStatus: BUG_REPORT_SUBMISSION_STATUS_OPTIONS.failed,
+      submissionStatus: BUG_REPORT_SUBMISSION_STATUS_OPTIONS.ready,
       updatedAt: new Date(),
     })
     .where(eq(bugReport.id, input.bugReportId))

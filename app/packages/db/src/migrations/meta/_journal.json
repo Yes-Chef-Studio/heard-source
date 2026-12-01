@@ -43,6 +43,13 @@
       "when": 1795530406533,
       "tag": "0005_ticket_category",
       "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "7",
+      "when": 1796127225099,
+      "tag": "0006_archive_tickets",
+      "breakpoints": true
     }
   ]
 }

@@ -13,6 +13,7 @@ const require = createRequire(process.env.PG_FROM || "/Users/user/heard-devtools
 const pg = require("pg");
 const db = new pg.Client(process.env.DATABASE_URL || "postgres://heard:heard@localhost:5433/heard");
 await db.connect();
+await db.query("set heard.allow_ticket_delete = 'on'"); // for the cleanup at the end
 
 const results = [];
 const check = (name, ok, detail = "") => {

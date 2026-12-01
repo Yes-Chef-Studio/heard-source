@@ -1,0 +1,25 @@
+// The real Worker in front of a small stand-in container, for freeze.mjs.
+{
+  "name": "heard-freeze-test",
+  "main": "../../src/index.ts",
+  "compatibility_date": "2026-11-01",
+  "compatibility_flags": ["nodejs_compat"],
+  "triggers": { "crons": ["* * * * *"] },
+  "vars": {
+    "HEARD_URL": "http://localhost:8787",
+    "ALERT_WEBHOOK_URL": "http://127.0.0.1:8799/alert"
+  },
+  "containers": [
+    { "class_name": "App", "image": "./Dockerfile", "max_instances": 1 },
+    { "class_name": "Renderer", "image": "./Dockerfile", "max_instances": 1 }
+  ],
+  "durable_objects": {
+    "bindings": [
+      { "name": "APP", "class_name": "App" },
+      { "name": "RENDERER", "class_name": "Renderer" }
+    ]
+  },
+  "migrations": [
+    { "tag": "v1", "new_sqlite_classes": ["App", "Renderer"] }
+  ]
+}

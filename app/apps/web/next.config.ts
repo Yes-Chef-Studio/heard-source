@@ -3,21 +3,10 @@ import type { NextConfig } from "next"
 
 const nextConfig: NextConfig = {
   typedRoutes: true,
-  images: {
-    // Heard: local dev storage (moto S3) is on localhost:9000, which Next 16's optimizer blocks as
-    // a private address. Allowed in development only.
-    dangerouslyAllowLocalIP: process.env.NODE_ENV !== "production",
-    remotePatterns: [
-      {
-        protocol: "https",
-        hostname: "**",
-      },
-      {
-        protocol: "http",
-        hostname: "**",
-      },
-    ],
-  },
+  // Heard: images load straight from storage. Next's resizer would let anyone on the internet make
+  // this small server download and process any image (hostname "**"), and screenshot links are
+  // signed anew each time, so it could rarely reuse what it had resized.
+  images: { unoptimized: true },
   async rewrites() {
     if (!process.env.NEXT_PUBLIC_POSTHOG_HOST) {
       return []

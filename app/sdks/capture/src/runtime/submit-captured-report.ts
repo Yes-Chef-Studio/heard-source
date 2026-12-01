@@ -8,6 +8,7 @@ import type {
   CapturedMedia,
   CaptureRuntimeConfig,
   CaptureSubmissionDraft,
+  CaptureSubmitRequest,
   CaptureSubmitResult,
   CaptureSubmitTransport,
   ReviewSnapshot,
@@ -29,11 +30,13 @@ export function submitCapturedReport(input: {
   media: CapturedMedia
   review: ReviewSnapshot
   submitTransport?: CaptureSubmitTransport
+  onProgress?: CaptureSubmitRequest["onProgress"]
 }): Promise<CaptureSubmitResult> {
   const submitTransport = input.submitTransport ?? defaultSubmitTransport
 
   return submitTransport({
     config: input.config,
+    onProgress: input.onProgress,
     report: {
       captureType: input.media.captureType,
       title: input.draft.title.trim(),
@@ -55,6 +58,8 @@ export function submitCapturedReport(input: {
       debuggerPayload: input.review.debuggerPayload,
       debuggerSummary: input.review.debuggerSummary,
       media: input.media.blob,
+      // Unique to the capture, and kept when markup is drawn onto it.
+      captureId: input.media.objectUrl,
     },
   })
 }

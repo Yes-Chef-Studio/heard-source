@@ -56,6 +56,12 @@ export const bugReport = pgTable(
     visibility: text("visibility").default("private").notNull(), // public | private
     metadata: jsonb("metadata"),
     deviceInfo: jsonb("device_info"), // browser, os, viewport, etc.
+    // Tickets are never deleted, only archived: off the dashboard and the client link, kept in full.
+    // The database refuses to delete them (trigger in migration 0006).
+    archivedAt: timestamp("archived_at"),
+    archivedById: text("archived_by_id").references(() => user.id, {
+      onDelete: "set null",
+    }),
     createdAt: timestamp("created_at").defaultNow().notNull(),
     updatedAt: timestamp("updated_at")
       .defaultNow()
@@ -344,6 +350,10 @@ export const bugReportRelations = relations(bugReport, ({ one, many }) => ({
   }),
   reporter: one(user, {
     fields: [bugReport.reporterId],
+    references: [user.id],
+  }),
+  archivedBy: one(user, {
+    fields: [bugReport.archivedById],
     references: [user.id],
   }),
   logs: many(bugReportLog),

@@ -34,6 +34,7 @@ import {
 } from "@crikket/ui/components/ui/select"
 import { useQuery } from "@tanstack/react-query"
 import {
+  Archive,
   FileText,
   Filter,
   Search,
@@ -80,6 +81,7 @@ interface BugReportsToolbarProps {
   onPagePathChange: (value: string) => void
   onSortChange: (value: BugReportSort) => void
   onStatusesChange: (value: BugReportStatus[]) => void
+  onShowArchived: () => void
   onPriorityChange: (value: Priority | "") => void
   onCategoryChange: (value: CategoryFilter | "") => void
   onToggleVisibility: (value: BugReportVisibility) => void
@@ -114,6 +116,7 @@ export function BugReportsToolbar({
   onPagePathChange,
   onSortChange,
   onStatusesChange,
+  onShowArchived,
   onPriorityChange,
   onCategoryChange,
   onToggleVisibility,
@@ -123,7 +126,7 @@ export function BugReportsToolbar({
   onClearFilters,
 }: BugReportsToolbarProps) {
   const activeFilters = countActiveFilters(filters)
-  const scope = projectId ? { projectId } : undefined
+  const scope = { projectId, archived: filters.archived || undefined }
   const sitesQuery = useQuery(
     orpc.bugReport.listSites.queryOptions({ input: scope })
   )
@@ -163,7 +166,12 @@ export function BugReportsToolbar({
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
-          <StatusSelect onChange={onStatusesChange} value={filters.statuses} />
+          <StatusSelect
+            archived={filters.archived}
+            onChange={onStatusesChange}
+            onShowArchived={onShowArchived}
+            value={filters.statuses}
+          />
           <PageSelect
             onChange={onPagePathChange}
             pages={pages}
@@ -208,18 +216,32 @@ export function BugReportsToolbar({
 }
 
 const OPEN = "__open__"
+const ARCHIVED = "__archived__"
 
 // "Open" (the default) hides closed and cancelled tickets; "All statuses" brings them back.
+// Archived tickets are in none of these, only under "Archived".
 function StatusSelect({
+  archived,
   value,
   onChange,
+  onShowArchived,
 }: {
+  archived: boolean
   value: BugReportStatus[]
   onChange: (value: BugReportStatus[]) => void
+  onShowArchived: () => void
 }) {
   let selected: string
   let label: ReactNode
-  if (isDefaultStatusFilter(value)) {
+  if (archived) {
+    selected = ARCHIVED
+    label = (
+      <span className="flex min-w-0 items-center gap-2">
+        <Archive className="size-4" />
+        Archived
+      </span>
+    )
+  } else if (isDefaultStatusFilter(value)) {
     selected = OPEN
     label = "Open"
   } else if (value.length === 0 || value.length === STATUS_OPTIONS.length) {
@@ -243,7 +265,8 @@ function StatusSelect({
     <Select
       onValueChange={(next) => {
         const slug = String(next ?? "")
-        if (slug === OPEN) onChange([...OPEN_STATUS_VALUES])
+        if (slug === ARCHIVED) onShowArchived()
+        else if (slug === OPEN) onChange([...OPEN_STATUS_VALUES])
         else if (slug === ALL) onChange(STATUS_OPTIONS.map((s) => s.value))
         else if (slug) onChange([slug as BugReportStatus])
       }}
@@ -264,6 +287,13 @@ function StatusSelect({
             </span>
           </SelectItem>
         ))}
+        <SelectSeparator />
+        <SelectItem value={ARCHIVED}>
+          <span className="flex items-center gap-2">
+            <Archive className="size-4" />
+            Archived
+          </span>
+        </SelectItem>
       </SelectContent>
     </Select>
   )

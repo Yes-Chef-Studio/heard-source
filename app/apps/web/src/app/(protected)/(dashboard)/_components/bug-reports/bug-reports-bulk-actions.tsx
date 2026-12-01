@@ -28,7 +28,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@crikket/ui/components/ui/select"
-import { SlidersHorizontal, Trash2 } from "lucide-react"
+import { Archive, ArchiveRestore, SlidersHorizontal } from "lucide-react"
 import { useState } from "react"
 
 import { ColorLabel } from "@/components/bug-reports/category-picker"
@@ -57,7 +57,10 @@ interface BugReportsBulkActionsProps {
   onBulkVisibilityChange: (value: BugReportVisibility | "") => void
   onBulkTagsChange: (value: string) => void
   onApplyUpdates: () => Promise<void>
-  onRequestBulkDelete: () => void
+  // The list is showing archived tickets, so the selection can be restored.
+  archived: boolean
+  onArchive: () => void
+  onRestore: () => void
 }
 
 export function BugReportsBulkActions({
@@ -73,7 +76,9 @@ export function BugReportsBulkActions({
   onBulkVisibilityChange,
   onBulkTagsChange,
   onApplyUpdates,
-  onRequestBulkDelete,
+  archived,
+  onArchive,
+  onRestore,
 }: BugReportsBulkActionsProps) {
   const [isEditorOpen, setIsEditorOpen] = useState(false)
   const statusLabel = bulkStatus ? formatStatusLabel(bulkStatus) : "Status"
@@ -221,12 +226,16 @@ export function BugReportsBulkActions({
         <Button
           className="flex-1 sm:flex-none"
           disabled={isMutating}
-          onClick={onRequestBulkDelete}
+          onClick={archived ? onRestore : onArchive}
           size="sm"
-          variant="destructive"
+          variant="outline"
         >
-          <Trash2 className="size-4" />
-          Delete selected
+          {archived ? (
+            <ArchiveRestore className="size-4" />
+          ) : (
+            <Archive className="size-4" />
+          )}
+          {archived ? "Restore selected" : "Archive selected"}
         </Button>
       </div>
     </div>

@@ -1,5 +1,5 @@
-import { createHash } from "node:crypto"
 import { spawn } from "node:child_process"
+import { createHash } from "node:crypto"
 import { watch } from "node:fs"
 import {
   mkdir,
@@ -28,6 +28,7 @@ const RELATIVE_DECLARATION_IMPORT_PATTERN =
   /(import\(["'])(\.\.?\/[^"']+?)(["']\))/g
 const DUPLICATE_INDEX_EXPORT_PATTERN =
   /\nexport \{ init, mount, unmount, open, close, destroy, startRecording, stopRecording, takeScreenshot, submit, reset, isInitialized, getConfig \};\n/g
+const NON_ASCII_PATTERN = /[\u0080-\uffff]/g
 const FILEPATH_SEGMENT_SEPARATOR_PATTERN = /[\\/]/
 
 const esmBuildEntrypoints = [
@@ -370,21 +371,24 @@ async function buildScriptBundle(
 // Names the on-demand bundle after its contents (so it can be cached forever), tells the loader
 // that name, and makes sure the loader is still small. Runs once the CSS is in both.
 async function finishWidgetBundles(): Promise<void> {
-  const app = await readFile("./dist/widget-app.js")
+  const app = escapeNonAscii(await readFile("./dist/widget-app.js", "utf8"))
   const hash = createHash("sha256").update(app).digest("hex").slice(0, 12)
   const appFile = `app.${hash}.js`
 
   await mkdir("./dist/widget", { recursive: true })
   await writeFile(`./dist/widget/${appFile}`, app)
   // For loaders from before the latest deploy (see src/runtime/script-widget.ts).
-  await rename("./dist/widget-app.js", "./dist/widget/app.js")
+  await writeFile("./dist/widget/app.js", app)
+  await rm("./dist/widget-app.js")
 
   const loader = await readFile("./dist/widget.js", "utf8")
   const placeholder = JSON.stringify(WIDGET_APP_FILE_PLACEHOLDER)
   if (!loader.includes(placeholder)) {
     throw new Error("The widget loader has no app file name to fill in.")
   }
-  const finished = loader.replaceAll(placeholder, JSON.stringify(appFile))
+  const finished = escapeNonAscii(
+    loader.replaceAll(placeholder, JSON.stringify(appFile))
+  )
   await writeFile("./dist/widget.js", finished)
 
   const size = gzipSync(finished).length
@@ -395,6 +399,15 @@ async function finishWidgetBundles(): Promise<void> {
     )
   }
   console.log(`widget.js: ${finished.length} bytes, ${size} gzipped`)
+}
+
+// A script without a charset is read in the charset of the page it is on, which is the client's
+// business. In plain ASCII it means the same in all of them.
+function escapeNonAscii(source: string): string {
+  return source.replace(
+    NON_ASCII_PATTERN,
+    (char) => `\\u${char.charCodeAt(0).toString(16).padStart(4, "0")}`
+  )
 }
 
 async function pathExists(filePath: string): Promise<boolean> {

@@ -6,6 +6,16 @@ export interface DirectUploadTarget {
   url: string
 }
 
+export class ArtifactUploadError extends Error {
+  // What storage answered, or undefined if it couldn't be reached.
+  readonly status: number | undefined
+
+  constructor(message: string, status?: number, cause?: unknown) {
+    super(message, { cause })
+    this.status = status
+  }
+}
+
 export async function uploadArtifactToStorage(
   target: DirectUploadTarget,
   blob: Blob,
@@ -26,16 +36,18 @@ export async function uploadArtifactToStorage(
       mode: "cors",
     })
   } catch (error) {
-    throw new Error(
+    throw new ArtifactUploadError(
       "Direct upload to storage failed before the server responded. Check storage CORS and network access, then retry.",
-      {
-        cause: error,
-      }
+      undefined,
+      error
     )
   }
 
   if (!response.ok) {
-    throw new Error(`Artifact upload failed with status ${response.status}.`)
+    throw new ArtifactUploadError(
+      `Artifact upload failed with status ${response.status}.`,
+      response.status
+    )
   }
 }
 

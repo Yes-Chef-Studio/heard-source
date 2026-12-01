@@ -1,12 +1,12 @@
 import {
+  archiveBugReports,
+  restoreBugReports,
+} from "@crikket/bug-reports/procedures/archive-bug-reports"
+import {
   addBugReportComment,
   deleteBugReportComment,
   listBugReportComments,
 } from "@crikket/bug-reports/procedures/comments"
-import {
-  deleteBugReport,
-  deleteBugReportsBulk,
-} from "@crikket/bug-reports/procedures/delete-bug-reports"
 import { getBugReportById } from "@crikket/bug-reports/procedures/get-bug-report"
 import {
   getBugReportDebuggerEvents,
@@ -64,8 +64,8 @@ export const bugReportRouter = {
   getDashboardStats: getBugReportDashboardStats,
   listSites: listBugReportSites,
   listReporters: listBugReportReporters,
-  delete: deleteBugReport,
-  deleteBulk: deleteBugReportsBulk,
+  archive: archiveBugReports,
+  restore: restoreBugReports,
   update: updateBugReport,
   updateBulk: updateBugReportsBulk,
   updateVisibility: updateBugReportVisibility,

@@ -113,6 +113,7 @@ export function ProjectsGrid() {
   const query = useQuery(orpc.project.list.queryOptions())
   const projects = query.data?.projects ?? []
   const unassigned = query.data?.unassignedCount ?? 0
+  const hasUnassigned = query.data?.hasUnassigned ?? false
 
   return (
     <>
@@ -142,11 +143,11 @@ export function ProjectsGrid() {
         </div>
       ) : null}
 
-      {query.isLoading || projects.length > 0 || unassigned > 0 ? null : (
+      {query.isLoading || projects.length > 0 || hasUnassigned ? null : (
         <EmptyState />
       )}
 
-      {projects.length > 0 || unassigned > 0 ? (
+      {projects.length > 0 || hasUnassigned ? (
         <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
           {projects.map((project) => (
             <FolderCard
@@ -160,7 +161,7 @@ export function ProjectsGrid() {
               sites={project.sites}
             />
           ))}
-          {unassigned > 0 ? (
+          {hasUnassigned ? (
             <FolderCard
               href="/projects/none"
               muted

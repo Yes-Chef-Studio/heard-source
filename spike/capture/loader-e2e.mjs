@@ -65,16 +65,22 @@ async function open(browser, snippet, options = {}) {
   page.on("pageerror", (e) => errors.push(e.message));
   const state = { allowed: true, blockHashed: false, blockApp: false, blockLoader: false, ...options.state };
   Object.assign(state, { sessions: [], tickets: [], uploads: 0 });
-  // Fails one step of sending, as an error answer or a dropped connection, until cleared.
-  const shouldFail = (step) => state.failStep === step;
-  const fail = (route, headers) =>
-    state.failHow === "offline" ? route.abort() : route.fulfill({ status: 503, json: { message: "Heard is restarting." }, headers });
+  // Fails one step of sending (or "all") until cleared: no connection, an error answer, a refusal, or
+  // what Cloudflare says while it swaps containers (which, unlike Heard's answers, has no CORS headers).
+  const shouldFail = (step) => state.failStep === step || (state.failStep === "all" && step !== "preflight");
+  const fail = (route, headers) => {
+    state.failures = (state.failures ?? 0) + 1;
+    if (state.failHow === "offline") return route.abort();
+    if (state.failHow === "swap") return route.fulfill({ status: 503, body: "There is no Container instance available at this time." });
+    if (state.failHow === "refused") return route.fulfill({ status: 403, json: { message: "Not allowed." }, headers });
+    return route.fulfill({ status: 503, json: { message: "Heard is restarting." }, headers });
+  };
   const cors = { "access-control-allow-origin": "*", "access-control-allow-headers": "*" };
   await page.route("**/*", async (route) => {
     // WebKit asks for the page's own in-memory files (the screenshot) this way too.
     if (route.request().url().startsWith("blob:")) return route.continue();
     const url = new URL(route.request().url());
-    if (url.href === SITE) {
+    if (url.origin === new URL(SITE).origin) {
       return route.fulfill({
         contentType: "text/html",
         body: `<!doctype html><head>${options.head ?? ""}<script>
@@ -99,7 +105,10 @@ async function open(browser, snippet, options = {}) {
       });
     }
     if (url.origin === API) {
-      if (route.request().method() === "OPTIONS") return route.fulfill({ status: 204, headers: { ...cors, "access-control-allow-methods": "*" } });
+      if (route.request().method() === "OPTIONS") {
+        if (state.failStep === "all" && state.failHow === "swap") return fail(route);
+        return route.fulfill({ status: 204, headers: { ...cors, "access-control-allow-methods": "*" } });
+      }
       seen.push(url.pathname);
       if (url.pathname.endsWith("/site-check")) {
         state.siteCheckAt = await page.evaluate(() => window.loaded ?? null).catch(() => null);
@@ -118,7 +127,10 @@ async function open(browser, snippet, options = {}) {
       }
       if (url.pathname.endsWith("/bug-report-finalize")) {
         if (shouldFail("finalize")) return fail(route, cors);
-        state.tickets.push(JSON.parse(route.request().postData()));
+        const ticket = JSON.parse(route.request().postData());
+        // As on the server: finalizing a saved report again is not another ticket.
+        if (!state.tickets.some((t) => t.id === ticket.id)) state.tickets.push(ticket);
+        if (shouldFail("answer")) return fail(route, cors);
         return route.fulfill({ json: { id: "r", reportId: "r", shareUrl: `${API}/s/r` }, headers: cors });
       }
       return route.fulfill({ status: 500, json: { message: "stub" }, headers: cors });
@@ -131,6 +143,16 @@ async function open(browser, snippet, options = {}) {
     }
     return route.abort();
   });
+  // Makes waiting a hundred times shorter, for tests that sit out the whole retry window.
+  if (state.fastClock) {
+    await page.addInitScript(() => {
+      const realTimeout = window.setTimeout;
+      const realNow = Date.now;
+      const start = realNow();
+      window.setTimeout = (f, t, ...rest) => realTimeout(f, t >= 1000 && t <= 10000 ? t / 100 : t, ...rest);
+      Date.now = () => start + (realNow() - start) * 100;
+    });
+  }
   await page.goto(SITE, { waitUntil: "load" });
   const tab = page.getByRole("button", { name: "Report an issue" });
   const apps = () => seen.filter((p) => p.startsWith("/widget/"));
@@ -150,7 +172,7 @@ async function writeReport(s) {
   await s.page.getByLabel("Priority").selectOption("high");
 }
 const send = (s) => s.page.getByRole("button", { name: "Send report" }).click();
-const sent = (s) => visible(s.page.getByText("Thanks, it's sent"), 8000);
+const sent = (s, timeout = 8000) => visible(s.page.getByText("Thanks, it's sent"), timeout);
 const chooser = (page) => page.getByRole("button", { name: /screenshot/i }).first();
 
 async function suite(name, browser) {
@@ -255,22 +277,136 @@ async function suite(name, browser) {
     );
     check(s.state.tickets[0]?.captureSizeBytes > 0, "and a picture that isn't empty");
   });
-  for (const step of ["token", "session", "upload", "finalize"]) {
-    for (const how of ["error", "offline"]) {
-      await run(`sending fails at: ${step} (${how})`, async (start) => {
-        const s = await start(OLD, { state: { failStep: step, failHow: how } });
+  const retrying = (s) => s.page.getByText("still trying to send your report");
+  const typed = async (s) =>
+    (await s.page.getByLabel("What's the issue?").inputValue()) === REPORT.title &&
+    (await s.page.getByLabel(/^Details/).inputValue()) === REPORT.details;
+  // Heard goes away while someone is sending, and comes back: they shouldn't have to do anything.
+  for (const step of ["token", "session", "upload", "finalize", "answer", "all"]) {
+    for (const how of ["error", "offline", "swap"]) {
+      await run(`Heard comes back during sending: ${step} (${how})`, async (start) => {
+        const s = await start(OLD);
         await writeReport(s);
+        // The token is asked for ahead of time; let that happen first.
+        await s.page.waitForTimeout(200);
+        if (step === "token") await s.page.evaluate(() => { const now = Date.now; Date.now = () => now() + 5 * 60 * 1000; });
+        Object.assign(s.state, { failStep: step, failHow: how });
         await send(s);
-        check(await visible(s.page.getByRole("alert")), "the sender sees an error");
-        check(s.state.tickets.length === 0 && !(await s.page.getByText("Thanks, it's sent").isVisible()), "and isn't told it was sent");
-        check((await s.page.getByLabel("What's the issue?").inputValue()) === REPORT.title &&
-          (await s.page.getByLabel(/^Details/).inputValue()) === REPORT.details, "nothing they typed is lost");
+        check(await visible(retrying(s)), "the sender is told it's still trying");
+        check(await s.page.getByRole("button", { name: "Sending\u2026" }).isVisible(), "text isn't garbled, on a page without a charset");
+        check((await typed(s)) && !(await s.page.getByText("Thanks, it's sent").isVisible()), "and not that it was sent");
         s.state.failStep = null;
-        await send(s);
-        check((await sent(s)) && s.state.tickets.length === 1, "sending again works, once", s.state.tickets.length);
+        check(await sent(s, 15000), "it is sent without another click");
+        check(s.state.tickets.length === 1 && s.state.failures > 0, "exactly one ticket", `${s.state.tickets.length} tickets, ${s.state.failures} failures`);
+        check(s.errors.length === 0, "no errors on the page", s.errors.join("; "));
       });
     }
   }
+  // Heard stays away for longer than the widget keeps trying.
+  for (const [step, how] of [["session", "offline"], ["upload", "offline"], ["finalize", "swap"], ["answer", "swap"], ["all", "swap"]]) {
+    await run(`Heard doesn't come back: ${step} (${how})`, async (start) => {
+      const s = await start(OLD, { state: { fastClock: true } });
+      await writeReport(s);
+      await s.page.waitForTimeout(200);
+      Object.assign(s.state, { failStep: step, failHow: how });
+      await send(s);
+      check(await visible(s.page.getByRole("alert"), 20000), "the sender sees an error in the end");
+      check((await s.page.getByRole("alert").textContent()).includes("Heard couldn't be reached"), "in words they can act on");
+      check(!(await s.page.getByText("Thanks, it's sent").isVisible()) && !(await retrying(s).isVisible()), "and isn't told it was sent, or still being sent");
+      check(await typed(s), "nothing they typed is lost");
+      s.state.failStep = null;
+      await send(s);
+      check((await sent(s)) && s.state.tickets.length === 1, "sending again works, once", s.state.tickets.length);
+    });
+  }
+  for (const step of ["token", "session", "upload", "finalize"]) {
+    await run(`Heard refuses at: ${step}`, async (start) => {
+      const s = await start(OLD, { state: { failStep: step, failHow: "refused" } });
+      await writeReport(s);
+      await send(s);
+      check(await visible(s.page.getByRole("alert")), "the sender sees an error straight away");
+      check(s.state.tickets.length === 0 && !(await s.page.getByText("Thanks, it's sent").isVisible()), "and isn't told it was sent");
+      check(await typed(s), "nothing they typed is lost");
+      s.state.failStep = null;
+      await send(s);
+      check((await sent(s)) && s.state.tickets.length === 1, "sending again works, once", s.state.tickets.length);
+    });
+  }
+  await run("leaving the page while a report is being sent", async (start) => {
+    const s = await start(OLD);
+    await writeReport(s);
+    const asks = () => s.page.evaluate(() => !window.dispatchEvent(new Event("beforeunload", { cancelable: true })));
+    check(!(await asks()), "the browser doesn't ask before it is sent");
+    Object.assign(s.state, { failStep: "finalize", failHow: "offline" });
+    await send(s);
+    await visible(retrying(s));
+    check(await asks(), "it asks while it is being sent");
+    s.state.failStep = null;
+    check(await sent(s, 15000), "it is sent");
+    check(!(await asks()), "and doesn't ask afterwards");
+  });
+
+  const restored = (s) => s.page.getByText("We kept what you wrote earlier");
+  const reopen = async (s) => {
+    await visible(s.tab);
+    await s.tab.click();
+    await chooser(s.page).click();
+    await s.page.getByLabel("What's the issue?").waitFor();
+  };
+  await run("an unsent report: closed and reopened", async (start) => {
+    const s = await start(OLD);
+    await writeReport(s);
+    check(!(await restored(s).isVisible()), "a new form doesn't claim to be a restored one");
+    await s.page.getByRole("button", { name: "Close" }).click();
+    await reopen(s);
+    check((await typed(s)) && (await s.page.getByLabel("Priority").inputValue()) === "high", "what they wrote is still there");
+    check(await restored(s).isVisible(), "and they are told");
+    await send(s);
+    check((await sent(s)) && s.state.tickets.length === 1, "it can be sent");
+    await s.page.reload({ waitUntil: "load" });
+    await reopen(s);
+    check((await s.page.getByLabel("What's the issue?").inputValue()) === "" && !(await restored(s).isVisible()), "and then it is gone");
+  });
+  await run("an unsent report: screenshot retaken", async (start) => {
+    const s = await start(OLD);
+    await writeReport(s);
+    await s.page.getByRole("button", { name: "Retake" }).click();
+    await chooser(s.page).click();
+    await s.page.getByLabel("What's the issue?").waitFor();
+    check(await typed(s), "what they wrote is still there");
+  });
+  await run("an unsent report: page reloaded", async (start) => {
+    const s = await start(OLD);
+    await writeReport(s);
+    await s.page.reload({ waitUntil: "load" });
+    check(s.state.tickets.length === 0, "nothing is sent by itself");
+    await reopen(s);
+    check(await typed(s), "what they wrote is still there");
+    check(await s.page.getByText(`(${REPORT.email})`).isVisible(), "and who it is from");
+    await s.page.getByRole("button", { name: "Clear it" }).click();
+    check((await s.page.getByLabel("What's the issue?").inputValue()) === "", "it can be cleared");
+    check(await s.page.getByText(`(${REPORT.email})`).isVisible(), "without forgetting who they are");
+    await s.page.reload({ waitUntil: "load" });
+    await reopen(s);
+    check(!(await restored(s).isVisible()), "for good");
+  });
+  await run("an unsent report: another page of the site", async (start) => {
+    const s = await start(OLD);
+    await writeReport(s);
+    await s.page.goto(`${SITE}about`, { waitUntil: "load" });
+    await reopen(s);
+    check((await s.page.getByLabel("What's the issue?").inputValue()) === "", "doesn't get it");
+    await s.page.goto(SITE, { waitUntil: "load" });
+    await reopen(s);
+    check(await typed(s), "its own page still does");
+  });
+  await run("an unsent report: browser storage blocked", async (start) => {
+    const s = await start(OLD, { head: `<script>Object.defineProperty(window, "localStorage", { get() { throw new Error("blocked") } })</script>` });
+    await writeReport(s);
+    await send(s);
+    check((await sent(s)) && s.state.tickets.length === 1, "reports are sent as usual");
+    check(s.errors.length === 0, "no errors on the page", s.errors.join("; "));
+  });
   await run("marking up the screenshot fails", async (start) => {
     const s = await start(OLD);
     await writeReport(s);

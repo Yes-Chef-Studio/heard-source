@@ -545,6 +545,48 @@ describe("capture finalize route", () => {
       shareUrl: "https://app.crikket.io/s/br_123",
     })
   })
+
+  it("answers again when the widget never got the first answer", async () => {
+    const { createCaptureFinalizeToken } = await import(
+      CAPTURE_SUBMIT_PROTECTION_PATH
+    )
+    const token = createCaptureFinalizeToken({
+      keyId: publicKeyRecord.id,
+      origin: validOrigin,
+      reportId: "br_123",
+    })!.token
+
+    const { handleCaptureFinalize } = await import(CAPTURE_FINALIZE_ROUTE_PATH)
+    for (const _attempt of [1, 2]) {
+      const response = await handleCaptureFinalize({
+        request: createFinalizeRequest({
+          headers: { "x-crikket-capture-finalize-token": token },
+        }),
+        shareOrigin: "https://app.crikket.io",
+      })
+      expect(response.status).toBe(200)
+    }
+  })
+
+  it("still refuses a finalize token for another report", async () => {
+    const { createCaptureFinalizeToken } = await import(
+      CAPTURE_SUBMIT_PROTECTION_PATH
+    )
+    const { handleCaptureFinalize } = await import(CAPTURE_FINALIZE_ROUTE_PATH)
+    const response = await handleCaptureFinalize({
+      request: createFinalizeRequest({
+        headers: {
+          "x-crikket-capture-finalize-token": createCaptureFinalizeToken({
+            keyId: publicKeyRecord.id,
+            origin: validOrigin,
+            reportId: "br_other",
+          })!.token,
+        },
+      }),
+      shareOrigin: "https://app.crikket.io",
+    })
+    expect(response.status).toBe(401)
+  })
 })
 
 function createUploadSessionRequest(input?: {

@@ -30,6 +30,8 @@ export function CaptureWidgetView(props: {
           formKey={props.state.reviewFormKey}
           isSubmitting={props.isSubmitPending}
           onCancel={props.handlers.onCancel}
+          onDiscardDraft={props.handlers.onDiscardDraft}
+          onDraftChange={props.handlers.onDraftChange}
           onRetakeScreenshot={props.handlers.onTakeScreenshot}
           onSubmit={props.handlers.onSubmit}
           state={props.state}

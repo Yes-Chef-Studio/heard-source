@@ -6,11 +6,11 @@ import type {
 } from "@crikket/shared/constants/bug-report"
 import type { Category } from "@crikket/shared/constants/categories"
 import type { Priority } from "@crikket/shared/constants/priorities"
-import { useMutation } from "@tanstack/react-query"
+import { useMutation, useQueryClient } from "@tanstack/react-query"
 import { useEffect, useMemo, useState } from "react"
 import { toast } from "sonner"
 
-import { client } from "@/utils/orpc"
+import { client, orpc } from "@/utils/orpc"
 import { parseTagInput } from "../_components/bug-reports/utils"
 
 function resolveBulkCategory(
@@ -22,6 +22,10 @@ function resolveBulkCategory(
   return value === "none" ? null : value
 }
 
+function countTickets(count: number): string {
+  return `${count} ${count === 1 ? "ticket" : "tickets"}`
+}
+
 interface UseBugReportsActionsInput {
   reportIds: string[]
   refetchAll: () => Promise<void>
@@ -31,9 +35,8 @@ export function useBugReportsActions({
   reportIds,
   refetchAll,
 }: UseBugReportsActionsInput) {
+  const queryClient = useQueryClient()
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set())
-  const [deleteReportId, setDeleteReportId] = useState<string | null>(null)
-  const [bulkDeleteOpen, setBulkDeleteOpen] = useState(false)
 
   const [bulkStatus, setBulkStatus] = useState<BugReportStatus | "">("")
   const [bulkPriority, setBulkPriority] = useState<Priority | "">("")
@@ -65,31 +68,53 @@ export function useBugReportsActions({
     setBulkTagsInput("")
   }
 
-  const deleteMutation = useMutation({
-    mutationFn: async (id: string) => client.bugReport.delete({ id }),
-    onSuccess: async (_, id) => {
-      setSelectedIds((previous) => {
-        const next = new Set(previous)
+  // Everything that counts or lists tickets: this list, the filters, project folders, the bell.
+  const refreshTickets = () =>
+    Promise.all([
+      queryClient.invalidateQueries({ queryKey: orpc.bugReport.key() }),
+      queryClient.invalidateQueries({ queryKey: orpc.project.key() }),
+      queryClient.invalidateQueries({ queryKey: orpc.notification.key() }),
+    ])
+
+  const deselect = (ids: string[]) => {
+    setSelectedIds((previous) => {
+      const next = new Set(previous)
+      for (const id of ids) {
         next.delete(id)
-        return next
-      })
-      await refetchAll()
-      toast.success("Report deleted")
+      }
+      return next
+    })
+  }
+
+  const restoreMutation = useMutation({
+    mutationFn: async (ids: string[]) => client.bugReport.restore({ ids }),
+    onSuccess: async (result, ids) => {
+      deselect(ids)
+      toast.success(`Restored ${countTickets(result.ids.length)}`)
+      await refreshTickets()
     },
     onError: (mutationError) => {
-      toast.error(mutationError.message || "Failed to delete report")
+      toast.error(mutationError.message || "Failed to restore")
     },
   })
 
-  const bulkDeleteMutation = useMutation({
-    mutationFn: async (ids: string[]) => client.bugReport.deleteBulk({ ids }),
-    onSuccess: async (result) => {
-      setSelectedIds(new Set())
-      await refetchAll()
-      toast.success(`Deleted ${result.deletedCount} report(s)`)
+  // No confirmation: nothing is lost, and the message offers Undo.
+  const archiveMutation = useMutation({
+    mutationFn: async (ids: string[]) => client.bugReport.archive({ ids }),
+    onSuccess: async (result, ids) => {
+      deselect(ids)
+      toast.success(`Archived ${countTickets(result.ids.length)}`, {
+        action: result.ids.length
+          ? {
+              label: "Undo",
+              onClick: () => restoreMutation.mutate(result.ids),
+            }
+          : undefined,
+      })
+      await refreshTickets()
     },
     onError: (mutationError) => {
-      toast.error(mutationError.message || "Failed to delete selected reports")
+      toast.error(mutationError.message || "Failed to archive")
     },
   })
 
@@ -142,8 +167,8 @@ export function useBugReportsActions({
   })
 
   const isMutating =
-    deleteMutation.isPending ||
-    bulkDeleteMutation.isPending ||
+    archiveMutation.isPending ||
+    restoreMutation.isPending ||
     updateMutation.isPending ||
     bulkUpdateMutation.isPending ||
     retryIngestionMutation.isPending
@@ -158,14 +183,6 @@ export function useBugReportsActions({
       }
       return next
     })
-  }
-
-  const handleBulkDelete = async () => {
-    if (selectedIdList.length < 1) {
-      return
-    }
-
-    await bulkDeleteMutation.mutateAsync(selectedIdList)
   }
 
   const handleBulkUpdate = async () => {
@@ -203,11 +220,6 @@ export function useBugReportsActions({
     toggleSelection,
     selectedIdList,
 
-    deleteReportId,
-    setDeleteReportId,
-    bulkDeleteOpen,
-    setBulkDeleteOpen,
-
     bulkStatus,
     setBulkStatus,
     bulkPriority,
@@ -222,9 +234,8 @@ export function useBugReportsActions({
     isMutating,
     updateMutation,
     retryIngestionMutation,
-    deleteMutation,
-    bulkDeleteMutation,
-    handleBulkDelete,
+    archiveMutation,
+    restoreMutation,
     handleBulkUpdate,
   }
 }

@@ -1,10 +1,11 @@
-import { afterEach, describe, expect, it, mock } from "bun:test"
+import { afterEach, beforeEach, describe, expect, it, mock } from "bun:test"
 
 import {
   defaultSubmitTransport,
   prepareSubmitToken,
   resetSubmitTransportState,
 } from "../src/transport/default-submit-transport"
+import { retryTiming } from "../src/transport/retry"
 import type { CaptureSubmitRequest } from "../src/types"
 
 const originalFetch = globalThis.fetch
@@ -42,7 +43,21 @@ const request = {
   },
 } satisfies CaptureSubmitRequest
 
+// Waiting between attempts takes no time here, but the clock moves on by as much.
+const realTiming = { ...retryTiming }
+let waited = 0
+
+beforeEach(() => {
+  waited = 0
+  retryTiming.now = () => waited
+  retryTiming.sleep = (delayMs) => {
+    waited += delayMs
+    return Promise.resolve()
+  }
+})
+
 afterEach(() => {
+  Object.assign(retryTiming, realTiming)
   resetSubmitTransportState()
   mock.restore()
   globalThis.fetch = originalFetch
@@ -258,7 +273,7 @@ describe("default submit transport regression", () => {
     )
 
     await expect(defaultSubmitTransport(request)).rejects.toThrow(
-      "Capture submission failed with status 502."
+      "Heard couldn't be reached, so the report hasn't been sent."
     )
   })
 
@@ -517,5 +532,255 @@ describe("default submit transport speed", () => {
     expect(result.reportId).toBe("br_123")
     expect(tokenRequests).toBe(2)
     expect(sessionToken(fetchMock, 2)).toBe("tok_1")
+  })
+})
+
+describe("default submit transport: Heard can't be reached for a while", () => {
+  const steps = [
+    "/capture-token",
+    "/bug-report-upload-session",
+    "/capture-upload",
+    "/debugger-upload",
+    "/bug-report-finalize",
+  ]
+  const failures: [string, () => Promise<Response>][] = [
+    [
+      "503 (no container)",
+      () => Promise.resolve(new Response("no container", { status: 503 })),
+    ],
+    ["no connection", () => Promise.reject(new TypeError("Load failed"))],
+    [
+      "429 (too many requests)",
+      () => Promise.resolve(json({ message: "Slow down." }, 429)),
+    ],
+    ["500", () => Promise.resolve(json({ message: "db" }, 500))],
+  ]
+
+  // Answers with `failure` the first `times` times, then as usual.
+  const failing = (failure: () => Promise<Response>, times: number) => {
+    let left = times
+    return () => {
+      left -= 1
+      return left >= 0 ? failure() : undefined
+    }
+  }
+
+  for (const step of steps) {
+    for (const [name, failure] of failures) {
+      it(`sends it all the same after ${name} at ${step}`, async () => {
+        const fetchMock = installSubmitServer({ [step]: failing(failure, 3) })
+        const progress: string[] = []
+
+        const result = await defaultSubmitTransport({
+          ...request,
+          onProgress: (state) => progress.push(state),
+        })
+
+        expect(result.reportId).toBe("br_123")
+        expect(progress[0]).toBe("retrying")
+        expect(progress.at(-1)).toBe("sending")
+        // Only the step that failed is repeated (and a new token for each upload session).
+        const urls = calledUrls(fetchMock)
+        for (const other of steps) {
+          const expected =
+            other === step ||
+            (step === "/bug-report-upload-session" &&
+              other === "/capture-token")
+              ? 4
+              : 1
+          expect(urls.filter((url) => `/${url}` === other)).toHaveLength(
+            expected
+          )
+        }
+      })
+    }
+  }
+
+  for (const [name, failure] of failures.slice(0, 3)) {
+    it(`rides out two and a half minutes of ${name}`, async () => {
+      installSubmitServer({
+        "/bug-report-upload-session": () =>
+          waited < 150_000 ? failure() : undefined,
+      })
+      expect((await defaultSubmitTransport(request)).reportId).toBe("br_123")
+    })
+  }
+
+  it("gives up in the end, and says what happened in plain words", async () => {
+    installSubmitServer({
+      "/bug-report-finalize": () =>
+        Promise.reject(new TypeError("NetworkError when attempting to fetch")),
+    })
+    await expect(defaultSubmitTransport(request)).rejects.toThrow(
+      "Heard couldn't be reached, so the report hasn't been sent."
+    )
+    expect(waited).toBeGreaterThan(160_000)
+    expect(waited).toBeLessThanOrEqual(180_000)
+  })
+
+  it("does not keep the reporter waiting on a server that answers but is broken", async () => {
+    installSubmitServer({
+      "/bug-report-upload-session": () =>
+        Promise.resolve(json({ message: "Something broke." }, 500)),
+    })
+    await expect(defaultSubmitTransport(request)).rejects.toThrow(
+      "Something broke."
+    )
+    expect(waited).toBeLessThan(10_000)
+  })
+
+  it("does not retry a refusal", async () => {
+    const fetchMock = installSubmitServer({
+      "/capture-token": () =>
+        Promise.resolve(json({ message: "Origin is not allowed." }, 403)),
+    })
+    await expect(defaultSubmitTransport(request)).rejects.toThrow(
+      "Origin is not allowed."
+    )
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+  })
+
+  it("waits while the server is still saving the report", async () => {
+    installSubmitServer({
+      "/bug-report-finalize": failing(
+        () => Promise.resolve(json({ message: "Still processing." }, 409)),
+        2
+      ),
+    })
+    expect((await defaultSubmitTransport(request)).reportId).toBe("br_123")
+  })
+
+  it("does not take just any 200 as sent", async () => {
+    installSubmitServer({
+      "/bug-report-finalize": () =>
+        Promise.resolve(
+          new Response("<html>Sign in to the wifi</html>", {
+            status: 200,
+            headers: { "content-type": "text/html" },
+          })
+        ),
+    })
+    await expect(defaultSubmitTransport(request)).rejects.toThrow(
+      "Heard couldn't be reached"
+    )
+  })
+
+  it("gets another upload session when the first can't be used any more", async () => {
+    for (const [step, status] of [
+      ["/bug-report-finalize", 401],
+      ["/bug-report-finalize", 404],
+      ["/bug-report-finalize", 400],
+      ["/capture-upload", 403],
+    ] as const) {
+      const fetchMock = installSubmitServer({
+        [step]: failing(
+          () => Promise.resolve(json({ message: "Expired." }, status)),
+          1
+        ),
+      })
+      expect((await defaultSubmitTransport(request)).reportId).toBe("br_123")
+      expect(
+        calledUrls(fetchMock).filter(
+          (url) => url === "bug-report-upload-session"
+        )
+      ).toHaveLength(2)
+    }
+  })
+})
+
+describe("default submit transport: sending the same report again", () => {
+  const capture = (
+    overrides: Partial<CaptureSubmitRequest["report"]> = {}
+  ) => ({
+    ...request,
+    report: { ...request.report, captureId: "blob:1", ...overrides },
+  })
+
+  // Numbers the sessions, and counts the tickets: one per finalized session, as on the server.
+  // The first finalize saves the report, but its answer never arrives.
+  function installServerThatLosesTheAnswer() {
+    let sessions = 0
+    let reachable = true
+    const tickets = new Set<string>()
+    const fetchMock = installSubmitServer({
+      "/bug-report-upload-session": () => {
+        sessions += 1
+        return Promise.resolve(
+          json({ ...uploadSessionPayload, bugReportId: `br_${sessions}` })
+        )
+      },
+      "/bug-report-finalize": (init) => {
+        const { id } = JSON.parse(String(init?.body)) as { id: string }
+        tickets.add(id)
+        return reachable
+          ? Promise.resolve(json({ id }))
+          : Promise.reject(new TypeError("Failed to fetch"))
+      },
+    })
+    return {
+      fetchMock,
+      tickets,
+      setReachable: (value: boolean) => {
+        reachable = value
+      },
+    }
+  }
+
+  const failThenSend = async (
+    again: CaptureSubmitRequest
+  ): Promise<{ tickets: string[]; reportId: string | undefined }> => {
+    const server = installServerThatLosesTheAnswer()
+    server.setReachable(false)
+    const failed = await defaultSubmitTransport(capture()).then(
+      () => false,
+      () => true
+    )
+    server.setReachable(true)
+    if (!failed) throw new Error("The first attempt should have failed.")
+    const { reportId } = await defaultSubmitTransport(again)
+    return { tickets: [...server.tickets], reportId }
+  }
+
+  it("makes one ticket, not two, when the first attempt was saved after all", async () => {
+    expect(await failThenSend(capture())).toEqual({
+      tickets: ["br_1"],
+      reportId: "br_1",
+    })
+  })
+
+  it("also when the markup was exported again", async () => {
+    const media = new Blob(["marked up"], { type: "image/png" })
+    expect((await failThenSend(capture({ media }))).tickets).toEqual(["br_1"])
+  })
+
+  it("sends changed words as their own report rather than dropping them", async () => {
+    const changed = await failThenSend(capture({ description: "And this" }))
+    expect(changed.reportId).toBe("br_2")
+  })
+
+  it("never mixes up two captures, even with the same words", async () => {
+    const other = await failThenSend(capture({ captureId: "blob:2" }))
+    expect(other.reportId).toBe("br_2")
+  })
+
+  it("starts afresh once the first session is too old to finish", async () => {
+    const realNow = Date.now
+    const server = installServerThatLosesTheAnswer()
+    server.setReachable(false)
+    await expect(defaultSubmitTransport(capture())).rejects.toThrow()
+    server.setReachable(true)
+    try {
+      Date.now = () => realNow() + 15 * 60 * 1000
+      expect((await defaultSubmitTransport(capture())).reportId).toBe("br_2")
+    } finally {
+      Date.now = realNow
+    }
+  })
+
+  it("starts afresh after a report that was sent", async () => {
+    const server = installServerThatLosesTheAnswer()
+    await defaultSubmitTransport(capture())
+    expect((await defaultSubmitTransport(capture())).reportId).toBe("br_2")
+    expect(server.tickets.size).toBe(2)
   })
 })
