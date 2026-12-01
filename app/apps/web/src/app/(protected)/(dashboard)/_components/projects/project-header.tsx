@@ -230,16 +230,26 @@ export function ProjectHeader({ projectId }: { projectId: string }) {
               {project.openCount} open
             </p>
           </div>
-          <div className="flex flex-wrap items-center gap-2 md:justify-end">
-            <WidgetColorControls
-              projectId={project.id}
-              widgetColor={project.widgetColor}
-            />
-            <ShareLinkControls
-              projectId={project.id}
-              shareToken={project.shareToken}
-            />
-          </div>
+          {project.archivedAt ? (
+            <p className="max-w-md text-muted-foreground text-sm">
+              Archived: the widget and client link are off. Restore it in{" "}
+              <Link className="underline" href="/settings/keys">
+                Projects & keys
+              </Link>
+              .
+            </p>
+          ) : (
+            <div className="flex flex-wrap items-center gap-2 md:justify-end">
+              <WidgetColorControls
+                projectId={project.id}
+                widgetColor={project.widgetColor}
+              />
+              <ShareLinkControls
+                projectId={project.id}
+                shareToken={project.shareToken}
+              />
+            </div>
+          )}
         </div>
       ) : null}
     </div>

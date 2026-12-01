@@ -59,7 +59,7 @@ try {
   const other = await member("Stranger");
   await db.query(
     `insert into capture_public_key (id, organization_id, key, label, allowed_origins, share_token)
-     values ($1, $2, $3, 'Acme', ARRAY['https://acme.test'], $4)`,
+     values ($1, $2, $3, 'Acme', ARRAY['https://acme.test', 'https://two.test', 'https://three.test'], $4)`,
     [`p_${tag}`, orgId, `crk_${tag}`, token]
   );
   const add = (id, over = {}) => {
@@ -159,15 +159,68 @@ try {
   const refused = async (sql, params) => db.query(sql, params).then(() => false, (e) => /archived, not deleted/.test(e.message));
   check("database refuses a ticket delete", await refused("delete from bug_report where id = $1", A));
   check("database refuses an organization delete", await refused("delete from organization where id = $1", [orgId]));
-  check("deleting the project keeps its tickets", await db.query("delete from capture_public_key where id = $1", [`p_${tag}`]).then(() => true));
+  check("database refuses a project delete", await refused("delete from capture_public_key where id = $1", [`p_${tag}`]));
+  check("database refuses a comment delete", await refused("delete from bug_report_comment where bug_report_id = $1", A));
+  check("captureKey/delete is gone", (await call("captureKey/delete", { keyId: `p_${tag}` })).status === 404);
+  check("bugReport/deleteComment is gone", (await call("bugReport/deleteComment", { id: "x" })).status === 404);
+
+  // Comments: their author archives and restores them
+  const [comment] = (await call("bugReport/listComments", { bugReportId: A[0] })).data;
+  const clientSees = async () => (await anon("share/getReport", { token, reportId: A[0] })).data.comments.map((c) => c.body).join();
+  const clientCount = async () => (await anon("share/listReports", { token })).data.find((t) => t.id === A[0]).commentCount;
+  const teamSees = async () => (await call("bugReport/listComments", { bugReportId: A[0] })).data[0];
+  check("client sees the comment", (await clientSees()) === "Keep me" && (await clientCount()) === 1);
+  check("another org can't archive it", (await other.call("bugReport/archiveComment", { id: comment.id })).status === 404);
+  check("signed out can't archive it", (await anon("bugReport/archiveComment", { id: comment.id })).status === 401);
+  await db.query("insert into member (id, organization_id, user_id, role, created_at) values ($1, $2, $3, 'member', now())", [`m_${tag}`, orgId, users[1]]);
+  await other.page.request.post(`${API}/api/auth/organization/set-active`, { headers, data: { organizationId: orgId } });
+  check("a teammate can't archive someone else's", (await other.call("bugReport/listComments", { bugReportId: A[0] })).status === 200 && (await other.call("bugReport/archiveComment", { id: comment.id })).status === 404);
+  check("the client still sees it", (await clientSees()) === "Keep me");
+  await db.query("insert into member (id, organization_id, user_id, role, created_at) values ($1, $2, $3, 'member', now())", [`r_${tag}`, orgs[1], users[0]]);
+  const active = (organizationId) => page.request.post(`${API}/api/auth/organization/set-active`, { headers, data: { organizationId } });
+  await active(orgs[1]);
+  check("its author can't archive it from another org", (await call("bugReport/archiveComment", { id: comment.id })).status === 404);
+  await active(orgId);
+  check("author archives it", (await call("bugReport/archiveComment", { id: comment.id })).status === 200);
+  const when = (await teamSees()).archivedAt;
+  check("client no longer sees it", (await clientSees()) === "" && (await clientCount()) === 0);
+  check("team still reads it, marked archived", (await teamSees()).body === "Keep me" && Boolean(when));
+  await call("bugReport/archiveComment", { id: comment.id });
+  check("archiving again keeps the first time", (await teamSees()).archivedAt === when);
+  check("a teammate can't restore it", (await other.call("bugReport/restoreComment", { id: comment.id })).status === 404);
+  check("author restores it", (await call("bugReport/restoreComment", { id: comment.id })).status === 200 && (await clientSees()) === "Keep me" && (await teamSees()).archivedAt === null);
+
+  // Projects
+  const P = { keyId: `p_${tag}` };
+  // The API remembers its answer for a minute per site, so each check asks as a different one.
+  const siteCheck = async (origin) => {
+    const x = await fetch(`${API}/api/embed/site-check?key=crk_${tag}`, { headers: { origin, "x-crikket-public-key": `crk_${tag}` } });
+    return JSON.stringify(await x.json().catch(() => x.status));
+  };
+  const tokenStatus = async () => (await fetch(`${API}/api/embed/capture-token`, { method: "POST", headers: { origin: "https://acme.test", "content-type": "application/json", "x-crikket-public-key": `crk_${tag}` }, body: "{}" })).status;
+  const proj = async () => (await call("project/list")).data.projects.find((p) => p.id === P.keyId);
+  check("widget allowed on the site", (await siteCheck("https://acme.test")).includes('"allowed":true') && (await tokenStatus()) === 200);
+  check("a plain member can't archive a project", (await other.call("captureKey/archive", P)).status === 403 && (await proj()).archivedAt === null);
+  check("signed out can't archive a project", (await anon("captureKey/archive", P)).status === 401);
+  await other.page.request.post(`${API}/api/auth/organization/set-active`, { headers, data: { organizationId: orgs[1] } });
+  check("another org can't archive it", (await other.call("captureKey/archive", P)).data === false && (await proj()).archivedAt === null);
+  check("project archived", (await call("captureKey/archive", P)).data === true && Boolean((await proj()).archivedAt));
+  const projectWhen = (await proj()).archivedAt;
+  await call("captureKey/archive", P);
+  check("archiving it again keeps the first time", (await proj()).archivedAt === projectWhen);
+  check("widget off, reports refused", (await siteCheck("https://two.test")).includes('"allowed":false') && (await tokenStatus()) === 401);
+  check("client link off", (await anon("share/getProject", { token })).status === 404 && (await anon("share/getReport", { token, reportId: A[0] })).status === 404);
+  check("its tickets stay in it", ids(await call("bugReport/list", { projectId: P.keyId })) === "a,b,c" && (await proj()).reportCount === 3);
+  check("listed last in settings", (await call("captureKey/list")).data.at(-1).archivedAt !== null);
+  check("another org can't restore the project", (await other.call("captureKey/restore", P)).data === false && Boolean((await proj()).archivedAt));
+  check("restored: same key, widget and client link work", (await call("captureKey/restore", P)).data === true && (await siteCheck("https://three.test")).includes('"allowed":true') && (await tokenStatus()) === 200 && (await anon("share/getProject", { token })).status === 200 && (await proj()).archivedAt === null);
   check("all four still there", (await db.query("select count(*)::int n from bug_report where organization_id = $1", [orgId])).rows[0].n === 4);
 
   // Dashboard
   if (SHOTS) {
-    await db.query(`insert into capture_public_key (id, organization_id, key, label, allowed_origins, share_token) values ($1, $2, $3, 'Acme', ARRAY['https://acme.test'], $4)`, [`p_${tag}`, orgId, `crk_${tag}`, token]);
     await db.query("update bug_report set capture_public_key_id = $1 where organization_id = $2", [`p_${tag}`, orgId]);
     const errors = [];
-    page.on("pageerror", (e) => errors.push(e.message));
+    page.on("pageerror", (e) => errors.push(`${page.url()} ${e.message}`));
     page.on("response", (x) => x.url().includes("/rpc/") && x.status() >= 400 && errors.push(`${x.status()} ${x.url()}`));
     const card = (id) => page.getByRole("link", { name: `Open Ticket ${id}` });
     const has = (locator) => locator.waitFor({ timeout: 15000 }).then(() => true, () => false);
@@ -230,6 +283,42 @@ try {
     await page.goto(`${WEB}/settings/organization`);
     await page.getByText("Organization Profile").waitFor();
     check("ui: no Delete organization", (await page.getByText(/delete organization/i).count()) === 0);
+    // Comments
+    await page.goto(`${WEB}/s/${A[0]}?tab=comments`);
+    await page.getByText("Keep me").first().hover();
+    check("ui: no Delete comment", (await page.getByRole("button", { name: /delete/i }).count()) === 0);
+    await page.getByRole("button", { name: "Archive comment" }).first().click();
+    check("ui: comment marked archived", await has(page.getByText("Archived. Clients can't see it.").first()));
+    await page.waitForTimeout(400);
+    await shot("6-comment");
+    await page.getByRole("button", { name: "Restore comment" }).first().click();
+    check("ui: comment restored", await gone(page.getByText("Archived. Clients can't see it.").first()));
+    // Projects
+    await page.goto(`${WEB}/settings/keys`);
+    await page.getByRole("button", { name: "Public key actions" }).click();
+    check("ui: key menu has Archive project", await has(page.getByRole("menuitem", { name: "Archive project" })));
+    check("ui: key menu has no Delete", (await page.getByRole("menuitem", { name: /delete/i }).count()) === 0);
+    await page.getByRole("menuitem", { name: "Archive project" }).click();
+    await has(page.getByRole("heading", { name: "Archive Acme?" }));
+    await page.waitForTimeout(400);
+    await shot("7-archive-project");
+    await page.getByRole("dialog").getByRole("button", { name: "Archive project" }).click();
+    check("ui: Restore offered in settings", await has(page.getByRole("button", { name: "Restore" })));
+    await page.waitForTimeout(400);
+    await shot("8-settings");
+    await page.goto(`${WEB}/`);
+    const summary = page.getByText("Archived projects (1)");
+    check("ui: archived project listed apart", (await has(summary)) && (await page.getByRole("link", { name: /Acme/ }).filter({ visible: true }).count()) === 0);
+    await summary.click();
+    await page.waitForTimeout(400);
+    await shot("9-projects");
+    await page.getByRole("link", { name: /Acme/ }).click();
+    check("ui: archived project opens with its tickets", (await has(page.getByText("Archived: the widget and client link are off."))) && (await has(card("a"))));
+    await page.waitForTimeout(400);
+    await shot("10-project");
+    await page.goto(`${WEB}/settings/keys`);
+    await page.getByRole("button", { name: "Restore" }).click();
+    check("ui: project restored", await has(page.getByRole("button", { name: "Public key actions" })));
     const client = await (await browser.newContext()).newPage();
     await call("bugReport/archive", { ids: A });
     await client.goto(`${WEB}/p/${token}`);

@@ -24,6 +24,8 @@ export interface ProjectSummary {
   shareToken: string | null
   // The widget tab colour (#rrggbb); null uses Heard's default.
   widgetColor: string | null
+  // Set when archived: its widget and client link are off.
+  archivedAt: string | null
 }
 
 export const WIDGET_COLOR_PATTERN = /^#[0-9a-f]{6}$/
@@ -86,6 +88,7 @@ async function summarize(organizationId: string, projectId?: string) {
       lastReportAt: row?.last ? row.last.toISOString() : null,
       shareToken: key.shareToken ?? null,
       widgetColor: key.widgetColor ?? null,
+      archivedAt: key.archivedAt?.toISOString() ?? null,
     }
   })
 

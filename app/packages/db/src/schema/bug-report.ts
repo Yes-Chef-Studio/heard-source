@@ -248,6 +248,9 @@ export const capturePublicKey = pgTable(
     shareToken: text("share_token").unique(),
     // The widget's "Report issue" tab colour on this project's sites, as #rrggbb. Null = default.
     widgetColor: text("widget_color"),
+    // Projects are never deleted, only archived: the widget and the client link stop, the tickets
+    // stay in the project. The database refuses to delete them (trigger in migration 0007).
+    archivedAt: timestamp("archived_at"),
     createdBy: text("created_by").references(() => user.id, {
       onDelete: "set null",
     }),
@@ -284,6 +287,9 @@ export const bugReportComment = pgTable(
     authorName: text("author_name"),
     authorEmail: text("author_email"),
     body: text("body").notNull(),
+    // Comments are never deleted: their author can archive them, which hides them from the client.
+    // The database refuses to delete them (trigger in migration 0007).
+    archivedAt: timestamp("archived_at"),
     createdAt: timestamp("created_at").defaultNow().notNull(),
     updatedAt: timestamp("updated_at")
       .defaultNow()

@@ -69,10 +69,13 @@ export interface SharedComment {
 
 async function requireProjectByToken(token: string) {
   const project = await db.query.capturePublicKey.findFirst({
-    where: eq(capturePublicKey.shareToken, token),
+    where: and(
+      eq(capturePublicKey.shareToken, token),
+      isNull(capturePublicKey.archivedAt)
+    ),
   })
   if (!project) {
-    // Same answer for wrong, regenerated and disabled links.
+    // Same answer for wrong, regenerated and disabled links, and archived projects.
     throw new ORPCError("NOT_FOUND", { message: "This link isn't active." })
   }
   return project
@@ -196,7 +199,12 @@ export const listSharedReports = o
       ? await db
           .select({ id: bugReportComment.bugReportId, value: count() })
           .from(bugReportComment)
-          .where(inArray(bugReportComment.bugReportId, ids))
+          .where(
+            and(
+              inArray(bugReportComment.bugReportId, ids),
+              isNull(bugReportComment.archivedAt)
+            )
+          )
           .groupBy(bugReportComment.bugReportId)
       : []
     const countById = new Map(commentCounts.map((c) => [c.id, Number(c.value)]))
@@ -232,7 +240,12 @@ export const getSharedReport = o
         })
         .from(bugReportComment)
         .leftJoin(user, eq(user.id, bugReportComment.authorId))
-        .where(eq(bugReportComment.bugReportId, report.id))
+        .where(
+          and(
+            eq(bugReportComment.bugReportId, report.id),
+            isNull(bugReportComment.archivedAt)
+          )
+        )
         .orderBy(asc(bugReportComment.createdAt))
 
       return {

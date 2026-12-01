@@ -33,15 +33,19 @@ export function usePublicKeyActions() {
     },
   })
 
-  const deleteMutation = useMutation({
-    mutationFn: async (input: { keyId: string }) =>
-      client.captureKey.delete(input),
-    onSuccess: async () => {
+  const archiveMutation = useMutation({
+    mutationFn: async (input: { keyId: string; archive: boolean }) =>
+      input.archive
+        ? client.captureKey.archive({ keyId: input.keyId })
+        : client.captureKey.restore({ keyId: input.keyId }),
+    onSuccess: async (_, { archive }) => {
       await queryClient.invalidateQueries()
-      toast.success("Public key deleted")
+      toast.success(archive ? "Project archived" : "Project restored")
     },
-    onError: (error) => {
-      toast.error(error.message || "Failed to delete public key")
+    onError: (error, { archive }) => {
+      toast.error(
+        error.message || `Failed to ${archive ? "archive" : "restore"} project`
+      )
     },
   })
 
@@ -70,8 +74,8 @@ export function usePublicKeyActions() {
   })
 
   return {
+    archiveMutation,
     createMutation,
-    deleteMutation,
     revokeMutation,
     rotateMutation,
     updateMutation,

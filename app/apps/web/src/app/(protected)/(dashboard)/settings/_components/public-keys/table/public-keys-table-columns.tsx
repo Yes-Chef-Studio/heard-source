@@ -31,10 +31,10 @@ function formatOriginsPreview(origins: string[]): string {
 
 interface CreatePublicKeysTableColumnsInput {
   canManage: boolean
-  deletingKeyId: string | null
+  archivingKeyId: string | null
   revokingKeyId: string | null
   rotatingKeyId: string | null
-  onDelete: (input: { keyId: string }) => Promise<void>
+  onArchive: (input: { keyId: string; archive: boolean }) => Promise<void>
   onEdit: (item: PublicKeyItem) => void
   onRevoke: (input: { keyId: string }) => Promise<void>
   onRotate: (input: { keyId: string }) => Promise<void>
@@ -42,10 +42,10 @@ interface CreatePublicKeysTableColumnsInput {
 
 export function createPublicKeysTableColumns({
   canManage,
-  deletingKeyId,
+  archivingKeyId,
   revokingKeyId,
   rotatingKeyId,
-  onDelete,
+  onArchive,
   onEdit,
   onRevoke,
   onRotate,
@@ -83,9 +83,13 @@ export function createPublicKeysTableColumns({
       header: "Status",
       cell: ({ row }) => (
         <Badge
-          variant={row.original.status === "active" ? "default" : "secondary"}
+          variant={
+            row.original.status === "active" && !row.original.archivedAt
+              ? "default"
+              : "secondary"
+          }
         >
-          {row.original.status}
+          {row.original.archivedAt ? "archived" : row.original.status}
         </Badge>
       ),
     },
@@ -101,11 +105,11 @@ export function createPublicKeysTableColumns({
         <div className="flex justify-end">
           <PublicKeyRowActions
             canManage={canManage}
-            isDeleting={deletingKeyId === row.original.id}
+            isArchiving={archivingKeyId === row.original.id}
             isRevoking={revokingKeyId === row.original.id}
             isRotating={rotatingKeyId === row.original.id}
             item={row.original}
-            onDelete={onDelete}
+            onArchive={onArchive}
             onEdit={onEdit}
             onRevoke={onRevoke}
             onRotate={onRotate}

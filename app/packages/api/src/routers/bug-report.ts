@@ -4,8 +4,9 @@ import {
 } from "@crikket/bug-reports/procedures/archive-bug-reports"
 import {
   addBugReportComment,
-  deleteBugReportComment,
+  archiveBugReportComment,
   listBugReportComments,
+  restoreBugReportComment,
 } from "@crikket/bug-reports/procedures/comments"
 import { getBugReportById } from "@crikket/bug-reports/procedures/get-bug-report"
 import {
@@ -71,7 +72,8 @@ export const bugReportRouter = {
   updateVisibility: updateBugReportVisibility,
   listComments: listBugReportComments,
   addComment: addBugReportComment,
-  deleteComment: deleteBugReportComment,
+  archiveComment: archiveBugReportComment,
+  restoreComment: restoreBugReportComment,
 }
 
 // Projects (capture keys as client folders) and their share links. Team only.

@@ -7,22 +7,31 @@ import { QueryCache, QueryClient } from "@tanstack/react-query"
 import { toast } from "sonner"
 import { rpcURL } from "@/lib/api-url"
 
-export const queryClient = new QueryClient({
-  queryCache: new QueryCache({
-    onError: (error, query) => {
-      // Pages that show their own error state (e.g. client share links) opt out.
-      if (query.meta?.silent) {
-        return
-      }
-      toast.error(`Error: ${error.message}`, {
-        action: {
-          label: "retry",
-          onClick: query.invalidate,
-        },
-      })
-    },
-  }),
-})
+function createQueryClient() {
+  return new QueryClient({
+    queryCache: new QueryCache({
+      onError: (error, query) => {
+        // Pages that show their own error state (e.g. client share links) opt out.
+        if (query.meta?.silent) {
+          return
+        }
+        toast.error(`Error: ${error.message}`, {
+          action: {
+            label: "retry",
+            onClick: query.invalidate,
+          },
+        })
+      },
+    }),
+  })
+}
+
+export const queryClient = createQueryClient()
+
+// On the server, one client per page request: a shared one would show one request's data in another.
+export function getQueryClient(): QueryClient {
+  return typeof window === "undefined" ? createQueryClient() : queryClient
+}
 
 export const link = new RPCLink({
   url: rpcURL,

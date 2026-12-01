@@ -1,7 +1,7 @@
 import { db } from "@crikket/db"
 import { capturePublicKey } from "@crikket/db/schema/bug-report"
 import { retryOnUniqueViolation } from "@crikket/shared/lib/server/retry-on-unique-violation"
-import { and, desc, eq } from "drizzle-orm"
+import { and, desc, eq, isNull, sql } from "drizzle-orm"
 import { nanoid } from "nanoid"
 
 const PUBLIC_KEY_PREFIX = "crk"
@@ -16,6 +16,7 @@ type CapturePublicKeyStatus =
 
 export interface CapturePublicKeyRecord {
   allowedOrigins: string[]
+  archivedAt: Date | null
   createdAt: Date
   createdBy: string | null
   id: string
@@ -123,6 +124,7 @@ function toCapturePublicKeyRecord(
 ): CapturePublicKeyRecord {
   return {
     allowedOrigins: normalizeCaptureOrigins(record.allowedOrigins),
+    archivedAt: record.archivedAt,
     createdAt: record.createdAt,
     createdBy: record.createdBy,
     id: record.id,
@@ -162,7 +164,8 @@ async function findActiveCapturePublicKeyForOrigin(input: {
   const records = await db.query.capturePublicKey.findMany({
     where: and(
       eq(capturePublicKey.organizationId, input.organizationId),
-      eq(capturePublicKey.status, CAPTURE_KEY_STATUS.active)
+      eq(capturePublicKey.status, CAPTURE_KEY_STATUS.active),
+      isNull(capturePublicKey.archivedAt)
     ),
     orderBy: (table, { asc }) => [asc(table.createdAt)],
   })
@@ -180,6 +183,8 @@ export async function listCapturePublicKeys(input: {
   const records = await db.query.capturePublicKey.findMany({
     where: eq(capturePublicKey.organizationId, input.organizationId),
     orderBy: [
+      // Archived projects last.
+      sql`${capturePublicKey.archivedAt} is not null`,
       desc(capturePublicKey.updatedAt),
       desc(capturePublicKey.createdAt),
     ],
@@ -274,7 +279,11 @@ export async function resolveCapturePublicKey(
   }
 
   const record = await db.query.capturePublicKey.findFirst({
-    where: eq(capturePublicKey.key, normalizedKey),
+    // An archived project's key counts as unknown.
+    where: and(
+      eq(capturePublicKey.key, normalizedKey),
+      isNull(capturePublicKey.archivedAt)
+    ),
   })
 
   return record ? toCapturePublicKeyRecord(record) : null
@@ -356,34 +365,30 @@ export async function revokeCapturePublicKey(input: {
   return Boolean(updatedRecord)
 }
 
-export async function deleteCapturePublicKey(input: {
+// Archiving takes the place of deleting: the widget and the client link stop working, and the
+// project's tickets stay in it. Restoring brings both back.
+export async function setCapturePublicKeyArchived(input: {
+  archived: boolean
   keyId: string
   organizationId: string
 }): Promise<boolean> {
-  const existingRecord = await db.query.capturePublicKey.findFirst({
-    where: and(
-      eq(capturePublicKey.id, input.keyId),
-      eq(capturePublicKey.organizationId, input.organizationId)
-    ),
-    columns: {
-      id: true,
-    },
-  })
-
-  if (!existingRecord) {
-    return false
-  }
-
-  await db
-    .delete(capturePublicKey)
+  const [updatedRecord] = await db
+    .update(capturePublicKey)
+    .set({
+      // Database clock, like createdAt. Archiving twice keeps the first time.
+      archivedAt: input.archived
+        ? sql`coalesce(${capturePublicKey.archivedAt}, now())`
+        : null,
+    })
     .where(
       and(
         eq(capturePublicKey.id, input.keyId),
         eq(capturePublicKey.organizationId, input.organizationId)
       )
     )
+    .returning({ id: capturePublicKey.id })
 
-  return true
+  return Boolean(updatedRecord)
 }
 
 export function rotateCapturePublicKey(input: {

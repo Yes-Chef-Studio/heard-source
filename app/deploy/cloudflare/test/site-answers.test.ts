@@ -135,7 +135,9 @@ describe("remembered site answers", () => {
   it("refreshes once at a time", async () => {
     await verdict()
     clock += 61_000
-    await Promise.all(Array.from({ length: 20 }, () => answers.answer(request())))
+    await Promise.all(
+      Array.from({ length: 20 }, () => answers.answer(request()))
+    )
     await Promise.all(background)
     expect(askedQuietly).toBe(1)
   })
@@ -146,7 +148,8 @@ describe("remembered site answers", () => {
       "/rpc/captureKey/update",
       "/rpc/captureKey/updateOrigins",
       "/rpc/captureKey/revoke",
-      "/rpc/captureKey/delete",
+      "/rpc/captureKey/archive",
+      "/rpc/captureKey/restore",
       "/rpc/project/setWidgetColor",
     ]) {
       store.set("x", { body: "{}", headers: [], storedAt: clock })
@@ -183,7 +186,9 @@ describe("remembered site answers", () => {
   it("never shares an answer between sites or keys", async () => {
     await verdict()
     allowed = true
-    expect(await verdict(request({ origin: "https://staging.example" }))).toBe(true)
+    expect(await verdict(request({ origin: "https://staging.example" }))).toBe(
+      true
+    )
     expect(await verdict(request({ origin: LIVE }, "crk_b"))).toBe(true)
     expect(await verdict()).toBe(false)
   })
@@ -205,11 +210,17 @@ describe("remembered site answers", () => {
   it("leaves everything else to the container", async () => {
     expect(await answers.answer(request({}))).toBeNull()
     expect(await answers.answer(request({ origin: "null" }))).toBeNull()
-    expect(await answers.answer(request({ origin: LIVE }, "k", "POST"))).toBeNull()
-    expect(await answers.answer(request({ origin: LIVE }, "k".repeat(201)))).toBeNull()
+    expect(
+      await answers.answer(request({ origin: LIVE }, "k", "POST"))
+    ).toBeNull()
+    expect(
+      await answers.answer(request({ origin: LIVE }, "k".repeat(201)))
+    ).toBeNull()
     expect(
       await answers.answer(
-        new Request("https://heard.example/login?key=k", { headers: { origin: LIVE } })
+        new Request("https://heard.example/login?key=k", {
+          headers: { origin: LIVE },
+        })
       )
     ).toBeNull()
   })

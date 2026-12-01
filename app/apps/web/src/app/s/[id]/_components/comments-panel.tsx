@@ -2,8 +2,9 @@
 
 import { Button } from "@crikket/ui/components/ui/button"
 import { Textarea } from "@crikket/ui/components/ui/textarea"
+import { cn } from "@crikket/ui/lib/utils"
 import { useMutation, useQuery } from "@tanstack/react-query"
-import { Loader2, Trash2 } from "lucide-react"
+import { Archive, ArchiveRestore, Loader2 } from "lucide-react"
 import { useState } from "react"
 import { toast } from "sonner"
 import { client, orpc } from "@/utils/orpc"
@@ -50,13 +51,18 @@ export function CommentsPanel({ bugReportId }: { bugReportId: string }) {
     },
   })
 
-  const deleteMutation = useMutation({
-    mutationFn: async (id: string) => client.bugReport.deleteComment({ id }),
+  const archiveMutation = useMutation({
+    mutationFn: async ({ id, archive }: { id: string; archive: boolean }) =>
+      archive
+        ? client.bugReport.archiveComment({ id })
+        : client.bugReport.restoreComment({ id }),
     onSuccess: async () => {
       await commentsQuery.refetch()
     },
-    onError: (error) => {
-      toast.error(error.message || "Couldn't delete comment")
+    onError: (error, { archive }) => {
+      toast.error(
+        error.message || `Couldn't ${archive ? "archive" : "restore"} comment`
+      )
     },
   })
 
@@ -106,13 +112,25 @@ export function CommentsPanel({ bugReportId }: { bugReportId: string }) {
                 </span>
                 {comment.isOwn ? (
                   <button
-                    aria-label="Delete comment"
-                    className="ml-auto text-muted-foreground opacity-0 transition-opacity hover:text-destructive focus:opacity-100 group-hover:opacity-100"
-                    disabled={deleteMutation.isPending}
-                    onClick={() => deleteMutation.mutate(comment.id)}
+                    aria-label={
+                      comment.archivedAt ? "Restore comment" : "Archive comment"
+                    }
+                    className="ml-auto text-muted-foreground opacity-0 transition-opacity hover:text-foreground focus:opacity-100 group-hover:opacity-100"
+                    disabled={archiveMutation.isPending}
+                    onClick={() =>
+                      archiveMutation.mutate({
+                        id: comment.id,
+                        archive: !comment.archivedAt,
+                      })
+                    }
+                    title={comment.archivedAt ? "Restore" : "Archive"}
                     type="button"
                   >
-                    <Trash2 className="size-3.5" />
+                    {comment.archivedAt ? (
+                      <ArchiveRestore className="size-3.5" />
+                    ) : (
+                      <Archive className="size-3.5" />
+                    )}
                   </button>
                 ) : null}
               </div>
@@ -124,7 +142,17 @@ export function CommentsPanel({ bugReportId }: { bugReportId: string }) {
                   {comment.author.email}
                 </a>
               ) : null}
-              <p className="whitespace-pre-wrap break-words text-sm leading-relaxed">
+              {comment.archivedAt ? (
+                <p className="text-muted-foreground text-xs">
+                  Archived. Clients can't see it.
+                </p>
+              ) : null}
+              <p
+                className={cn(
+                  "whitespace-pre-wrap break-words text-sm leading-relaxed",
+                  comment.archivedAt && "text-muted-foreground line-through"
+                )}
+              >
                 {comment.body}
               </p>
             </div>

@@ -2,10 +2,10 @@ import { ORPCError } from "@orpc/server"
 import { z } from "zod"
 import {
   createCapturePublicKey,
-  deleteCapturePublicKey,
   listCapturePublicKeys,
   revokeCapturePublicKey,
   rotateCapturePublicKey,
+  setCapturePublicKeyArchived,
   updateCapturePublicKeyDetails,
   updateCapturePublicKeyOrigins,
 } from "../lib/capture-public-key"
@@ -121,12 +121,25 @@ export const revokeCaptureKey = protectedProcedure
     })
   })
 
-export const deleteCaptureKey = protectedProcedure
+export const archiveCaptureKey = protectedProcedure
   .input(captureKeyIdSchema)
   .handler(async ({ context, input }) => {
     const organizationId = await requireActiveOrgAdmin(context.session)
 
-    return deleteCapturePublicKey({
+    return setCapturePublicKeyArchived({
+      archived: true,
+      keyId: input.keyId,
+      organizationId,
+    })
+  })
+
+export const restoreCaptureKey = protectedProcedure
+  .input(captureKeyIdSchema)
+  .handler(async ({ context, input }) => {
+    const organizationId = await requireActiveOrgAdmin(context.session)
+
+    return setCapturePublicKeyArchived({
+      archived: false,
       keyId: input.keyId,
       organizationId,
     })

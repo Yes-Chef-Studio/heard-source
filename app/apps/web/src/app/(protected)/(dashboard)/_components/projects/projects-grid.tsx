@@ -111,7 +111,9 @@ function EmptyState() {
 
 export function ProjectsGrid() {
   const query = useQuery(orpc.project.list.queryOptions())
-  const projects = query.data?.projects ?? []
+  const allProjects = query.data?.projects ?? []
+  const projects = allProjects.filter((project) => !project.archivedAt)
+  const archived = allProjects.filter((project) => project.archivedAt)
   const unassigned = query.data?.unassignedCount ?? 0
   const hasUnassigned = query.data?.hasUnassigned ?? false
 
@@ -143,7 +145,7 @@ export function ProjectsGrid() {
         </div>
       ) : null}
 
-      {query.isLoading || projects.length > 0 || hasUnassigned ? null : (
+      {query.isLoading || allProjects.length > 0 || hasUnassigned ? null : (
         <EmptyState />
       )}
 
@@ -171,6 +173,28 @@ export function ProjectsGrid() {
             />
           ) : null}
         </div>
+      ) : null}
+
+      {archived.length > 0 ? (
+        <details className="space-y-4">
+          <summary className="w-fit cursor-pointer text-muted-foreground text-sm hover:text-foreground">
+            Archived projects ({archived.length})
+          </summary>
+          <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
+            {archived.map((project) => (
+              <FolderCard
+                href={`/projects/${project.id}`}
+                key={project.id}
+                lastReportAt={project.lastReportAt}
+                muted
+                name={project.name}
+                openCount={project.openCount}
+                reportCount={project.reportCount}
+                sites={project.sites}
+              />
+            ))}
+          </div>
+        </details>
       ) : null}
     </>
   )

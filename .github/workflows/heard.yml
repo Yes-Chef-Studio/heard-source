@@ -146,7 +146,8 @@ jobs:
           }
           before=$(sql "select count(*) from bug_report")
           [ "$before" -gt 0 ]
-          for statement in "delete from bug_report" "delete from organization where id = 'org_ci'"; do
+          for statement in "delete from bug_report" "delete from organization where id = 'org_ci'" \
+            "delete from capture_public_key where id = 'key_ci'"; do
             if out=$(sql "$statement"); then echo "FAIL: allowed: $statement"; exit 1; fi
             echo "$out"
             echo "$out" | grep -q "archived, not deleted"

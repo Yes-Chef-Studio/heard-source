@@ -2,9 +2,10 @@ import { db } from "@crikket/db"
 import { user } from "@crikket/db/schema/auth"
 import { bugReport, bugReportComment } from "@crikket/db/schema/bug-report"
 import { ORPCError } from "@orpc/server"
-import { and, asc, eq } from "drizzle-orm"
+import { and, asc, eq, sql } from "drizzle-orm"
 import { nanoid } from "nanoid"
 import { z } from "zod"
+import type { SessionContext } from "../lib/utils"
 import { protectedProcedure } from "./context"
 import { requireActiveOrgId } from "./helpers"
 
@@ -21,6 +22,8 @@ export interface BugReportCommentItem {
   } | null
   source: "team" | "client"
   isOwn: boolean
+  // Set when its author archived it: clients no longer see it.
+  archivedAt: string | null
 }
 
 // One thread per report, shared with the client on the project's share link.
@@ -81,6 +84,7 @@ export const listBugReportComments = protectedProcedure
         source: bugReportComment.source,
         clientName: bugReportComment.authorName,
         clientEmail: bugReportComment.authorEmail,
+        archivedAt: bugReportComment.archivedAt,
       })
       .from(bugReportComment)
       .leftJoin(user, eq(user.id, bugReportComment.authorId))
@@ -99,6 +103,7 @@ export const listBugReportComments = protectedProcedure
       author: resolveAuthor(row),
       source: row.source === "client" ? "client" : "team",
       isOwn: row.authorId === context.session.user.id,
+      archivedAt: row.archivedAt?.toISOString() ?? null,
     }))
   })
 
@@ -125,24 +130,45 @@ export const addBugReportComment = protectedProcedure
     return { id }
   })
 
-// Authors can delete their own comments.
-export const deleteBugReportComment = protectedProcedure
-  .input(z.object({ id: z.string().min(1) }))
-  .handler(async ({ context, input }): Promise<{ id: string }> => {
-    const organizationId = requireActiveOrgId(context.session)
-    const deleted = await db
-      .delete(bugReportComment)
-      .where(
-        and(
-          eq(bugReportComment.id, input.id),
-          eq(bugReportComment.organizationId, organizationId),
-          eq(bugReportComment.authorId, context.session.user.id)
-        )
+// Authors can archive their own comments, and bring them back. The team still sees them; clients
+// don't.
+async function setCommentArchived(
+  session: SessionContext,
+  id: string,
+  archived: boolean
+): Promise<{ id: string }> {
+  const organizationId = requireActiveOrgId(session)
+  const updated = await db
+    .update(bugReportComment)
+    .set({
+      // Database clock, like createdAt. Archiving twice keeps the first time.
+      archivedAt: archived
+        ? sql`coalesce(${bugReportComment.archivedAt}, now())`
+        : null,
+    })
+    .where(
+      and(
+        eq(bugReportComment.id, id),
+        eq(bugReportComment.organizationId, organizationId),
+        eq(bugReportComment.authorId, session.user.id)
       )
-      .returning({ id: bugReportComment.id })
+    )
+    .returning({ id: bugReportComment.id })
 
-    if (deleted.length === 0) {
-      throw new ORPCError("NOT_FOUND", { message: "Comment not found" })
-    }
-    return { id: input.id }
-  })
+  if (updated.length === 0) {
+    throw new ORPCError("NOT_FOUND", { message: "Comment not found" })
+  }
+  return { id }
+}
+
+export const archiveBugReportComment = protectedProcedure
+  .input(z.object({ id: z.string().min(1) }))
+  .handler(({ context, input }) =>
+    setCommentArchived(context.session, input.id, true)
+  )
+
+export const restoreBugReportComment = protectedProcedure
+  .input(z.object({ id: z.string().min(1) }))
+  .handler(({ context, input }) =>
+    setCommentArchived(context.session, input.id, false)
+  )

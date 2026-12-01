@@ -17,9 +17,9 @@ import { createPublicKeysTableColumns } from "./public-keys-table-columns"
 
 interface PublicKeysTableProps {
   canManage: boolean
-  deletingKeyId: string | null
+  archivingKeyId: string | null
   items: PublicKeyItem[]
-  onDelete: (input: { keyId: string }) => Promise<void>
+  onArchive: (input: { keyId: string; archive: boolean }) => Promise<void>
   onEdit: (item: PublicKeyItem) => void
   onRevoke: (input: { keyId: string }) => Promise<void>
   onRotate: (input: { keyId: string }) => Promise<void>
@@ -29,9 +29,9 @@ interface PublicKeysTableProps {
 
 export function PublicKeysTable({
   canManage,
-  deletingKeyId,
+  archivingKeyId,
   items,
-  onDelete,
+  onArchive,
   onEdit,
   onRevoke,
   onRotate,
@@ -53,8 +53,8 @@ export function PublicKeysTable({
     () =>
       createPublicKeysTableColumns({
         canManage,
-        deletingKeyId,
-        onDelete,
+        archivingKeyId,
+        onArchive,
         onEdit,
         onRevoke,
         onRotate,
@@ -63,8 +63,8 @@ export function PublicKeysTable({
       }),
     [
       canManage,
-      deletingKeyId,
-      onDelete,
+      archivingKeyId,
+      onArchive,
       onEdit,
       onRevoke,
       onRotate,

@@ -40,8 +40,8 @@ export function PublicKeysManagement({
   >(null)
   const keysQuery = usePublicKeysData(initialKeys)
   const {
+    archiveMutation,
     createMutation,
-    deleteMutation,
     revokeMutation,
     rotateMutation,
     updateMutation,
@@ -59,7 +59,7 @@ export function PublicKeysManagement({
             <CardDescription>
               Create one public key per owned website or app surface, then use
               the operations menu to copy the embed snippet, rotate, revoke, or
-              delete it.
+              archive it.
             </CardDescription>
           </div>
           <Button
@@ -74,15 +74,15 @@ export function PublicKeysManagement({
         <CardContent>
           {keys.length > 0 ? (
             <PublicKeysTable
-              canManage={canManage}
-              deletingKeyId={
-                deleteMutation.isPending
-                  ? (deleteMutation.variables?.keyId ?? null)
+              archivingKeyId={
+                archiveMutation.isPending
+                  ? (archiveMutation.variables?.keyId ?? null)
                   : null
               }
+              canManage={canManage}
               items={keys}
-              onDelete={async (input) => {
-                await deleteMutation.mutateAsync(input)
+              onArchive={async (input) => {
+                await archiveMutation.mutateAsync(input)
               }}
               onEdit={(item) => {
                 setEditingItem(item)

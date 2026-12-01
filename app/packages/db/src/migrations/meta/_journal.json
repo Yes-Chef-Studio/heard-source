@@ -50,6 +50,13 @@
       "when": 1796127225099,
       "tag": "0006_archive_tickets",
       "breakpoints": true
+    },
+    {
+      "idx": 7,
+      "version": "7",
+      "when": 1796129172778,
+      "tag": "0007_archive_projects_comments",
+      "breakpoints": true
     }
   ]
 }

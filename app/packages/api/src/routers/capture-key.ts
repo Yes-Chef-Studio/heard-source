@@ -1,7 +1,8 @@
 import {
+  archiveCaptureKey,
   createCaptureKey,
-  deleteCaptureKey,
   listCaptureKeys,
+  restoreCaptureKey,
   revokeCaptureKey,
   rotateCaptureKey,
   updateCaptureKeyDetails,
@@ -15,7 +16,8 @@ import {
 export const captureKeyRouter = {
   list: listCaptureKeys,
   create: createCaptureKey,
-  delete: deleteCaptureKey,
+  archive: archiveCaptureKey,
+  restore: restoreCaptureKey,
   update: updateCaptureKeyDetails,
   updateOrigins: updateCaptureKeyOrigins,
   revoke: revokeCaptureKey,

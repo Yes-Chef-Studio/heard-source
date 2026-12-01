@@ -11,12 +11,13 @@ import {
   DropdownMenuTrigger,
 } from "@crikket/ui/components/ui/dropdown-menu"
 import {
+  Archive,
+  ArchiveRestore,
   Copy,
   Edit3,
   MoreVertical,
   RefreshCcw,
   ShieldOff,
-  Trash2,
 } from "lucide-react"
 import { useState } from "react"
 import { toast } from "sonner"
@@ -25,11 +26,11 @@ import type { PublicKeyItem } from "../types"
 
 interface PublicKeyRowActionsProps {
   canManage: boolean
-  isDeleting: boolean
+  isArchiving: boolean
   isRevoking: boolean
   isRotating: boolean
   item: PublicKeyItem
-  onDelete: (input: { keyId: string }) => Promise<void>
+  onArchive: (input: { keyId: string; archive: boolean }) => Promise<void>
   onEdit: (item: PublicKeyItem) => void
   onRevoke: (input: { keyId: string }) => Promise<void>
   onRotate: (input: { keyId: string }) => Promise<void>
@@ -60,21 +61,38 @@ function buildEmbedSnippet(input: { host: string; key: string }): string {
 
 export function PublicKeyRowActions({
   canManage,
-  isDeleting,
+  isArchiving,
   isRevoking,
   isRotating,
   item,
-  onDelete,
+  onArchive,
   onEdit,
   onRevoke,
   onRotate,
 }: PublicKeyRowActionsProps) {
-  const [isDeleteDialogOpen, setIsDeleteDialogOpen] = useState(false)
+  const [isArchiveDialogOpen, setIsArchiveDialogOpen] = useState(false)
   const [isRevokeDialogOpen, setIsRevokeDialogOpen] = useState(false)
 
   const copyValue = async (value: string, kind: "key" | "snippet") => {
     await navigator.clipboard.writeText(value)
     toast.success(kind === "key" ? "Public key copied" : "Embed snippet copied")
+  }
+
+  if (item.archivedAt) {
+    return (
+      <Button
+        disabled={!canManage || isArchiving}
+        onClick={() => {
+          // Errors are shown by the mutation.
+          onArchive({ keyId: item.id, archive: false }).catch(() => undefined)
+        }}
+        size="sm"
+        variant="outline"
+      >
+        <ArchiveRestore />
+        Restore
+      </Button>
+    )
   }
 
   return (
@@ -129,12 +147,11 @@ export function PublicKeyRowActions({
           </DropdownMenuItem>
           <DropdownMenuSeparator />
           <DropdownMenuItem
-            disabled={isDeleting}
-            onClick={() => setIsDeleteDialogOpen(true)}
-            variant="destructive"
+            disabled={isArchiving}
+            onClick={() => setIsArchiveDialogOpen(true)}
           >
-            <Trash2 />
-            {isDeleting ? "Deleting..." : "Delete key"}
+            <Archive />
+            {isArchiving ? "Archiving..." : "Archive project"}
           </DropdownMenuItem>
         </DropdownMenuContent>
       </DropdownMenu>
@@ -153,16 +170,15 @@ export function PublicKeyRowActions({
       />
 
       <ConfirmationDialog
-        confirmText="Delete key"
-        description="This permanently deletes the public key. Any existing embed using it will stop working immediately."
-        isLoading={isDeleting}
+        confirmText="Archive project"
+        description="Its widget and client link stop working within a few minutes. The tickets stay in the project, and you can restore it here at any time."
+        isLoading={isArchiving}
         onConfirm={async () => {
-          await onDelete({ keyId: item.id })
+          await onArchive({ keyId: item.id, archive: true })
         }}
-        onOpenChange={setIsDeleteDialogOpen}
-        open={isDeleteDialogOpen}
-        title="Delete public key?"
-        variant="destructive"
+        onOpenChange={setIsArchiveDialogOpen}
+        open={isArchiveDialogOpen}
+        title={`Archive ${item.label}?`}
       />
     </>
   )
