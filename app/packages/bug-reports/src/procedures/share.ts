@@ -25,6 +25,16 @@ import { ORPCError } from "@orpc/server"
 import { and, asc, count, desc, eq, inArray, isNull, sql } from "drizzle-orm"
 import { nanoid } from "nanoid"
 import { z } from "zod"
+import {
+  type AttachmentItem,
+  type AttachmentUploadTarget,
+  attachmentFilesSchema,
+  attachmentIdsSchema,
+  claimAttachmentsForComment,
+  createPendingAttachmentUploads,
+  findClaimableAttachments,
+  listReadyAttachments,
+} from "../lib/attachments"
 import { createNotification } from "../lib/notifications"
 import { resolveCaptureUrl } from "../lib/storage"
 import { o } from "./context"
@@ -65,6 +75,7 @@ export interface SharedComment {
   authorName: string
   // "team" = posted by a signed-in Yes Chef member; "client" = self-reported name.
   source: "team" | "client"
+  attachments: AttachmentItem[]
 }
 
 async function requireProjectByToken(token: string) {
@@ -221,7 +232,9 @@ export const getSharedReport = o
   .handler(
     async ({
       input,
-    }): Promise<SharedReportItem & { comments: SharedComment[] }> => {
+    }): Promise<
+      SharedReportItem & { files: AttachmentItem[]; comments: SharedComment[] }
+    > => {
       const project = await requireProjectByToken(input.token)
       const report = await requireReportInProject(project.id, input.reportId)
       const [pageRow] = await db
@@ -247,6 +260,7 @@ export const getSharedReport = o
           )
         )
         .orderBy(asc(bugReportComment.createdAt))
+      const attachments = await listReadyAttachments(report.id)
 
       return {
         ...(await toSharedReport(
@@ -254,7 +268,10 @@ export const getSharedReport = o
           pageRow?.page ?? "/",
           comments.length
         )),
+        // Files the reporter attached in the widget.
+        files: attachments.report,
         comments: comments.map((c) => ({
+          attachments: attachments.byComment.get(c.id) ?? [],
           id: c.id,
           body: c.body,
           createdAt: c.createdAt.toISOString(),
@@ -292,24 +309,39 @@ export const addSharedComment = o
       reportId: z.string().min(1),
       name: z.string().trim().min(1).max(100),
       email: z.string().trim().email().max(200),
-      body: z.string().trim().min(1).max(5000),
+      // May be empty when files are attached.
+      body: z.string().trim().max(5000),
+      attachmentIds: attachmentIdsSchema,
     })
   )
   .handler(async ({ input }): Promise<{ id: string }> => {
     const project = await requireProjectByToken(input.token)
     const report = await requireReportInProject(project.id, input.reportId)
+    if (!input.body && input.attachmentIds.length === 0) {
+      throw new ORPCError("BAD_REQUEST", {
+        message: "Write a comment or attach a file.",
+      })
+    }
+    const attachments = await findClaimableAttachments({
+      bugReportId: report.id,
+      source: "client",
+      ids: input.attachmentIds,
+    })
     assertCommentRateLimit(input.token)
 
     const id = nanoid(12)
-    await db.insert(bugReportComment).values({
-      id,
-      bugReportId: report.id,
-      organizationId: report.organizationId,
-      authorId: null,
-      source: "client",
-      authorName: input.name,
-      authorEmail: input.email,
-      body: input.body,
+    await db.transaction(async (tx) => {
+      await tx.insert(bugReportComment).values({
+        id,
+        bugReportId: report.id,
+        organizationId: report.organizationId,
+        authorId: null,
+        source: "client",
+        authorName: input.name,
+        authorEmail: input.email,
+        body: input.body,
+      })
+      await claimAttachmentsForComment(tx, { commentId: id, attachments })
     })
 
     await createNotification({
@@ -321,4 +353,45 @@ export const addSharedComment = o
       actorName: input.name,
     })
     return { id }
+  })
+
+// Simple in-memory limit per link on uploads, like comments.
+const UPLOAD_WINDOW_MS = 10 * 60 * 1000
+const UPLOADS_PER_WINDOW = 40
+const recentUploads = new Map<string, number[]>()
+
+function assertUploadRateLimit(token: string, files: number) {
+  const now = Date.now()
+  const times = (recentUploads.get(token) ?? []).filter(
+    (t) => now - t < UPLOAD_WINDOW_MS
+  )
+  if (times.length + files > UPLOADS_PER_WINDOW) {
+    throw new ORPCError("TOO_MANY_REQUESTS", {
+      message: "Too many files in a short time. Try again in a few minutes.",
+    })
+  }
+  for (let i = 0; i < files; i++) times.push(now)
+  recentUploads.set(token, times)
+}
+
+// Upload URLs for files a client attaches to their next comment. They show once it is posted.
+export const createSharedAttachmentUploads = o
+  .input(
+    z.object({
+      token: tokenSchema,
+      reportId: z.string().min(1),
+      files: attachmentFilesSchema.min(1),
+    })
+  )
+  .handler(async ({ input }): Promise<AttachmentUploadTarget[]> => {
+    const project = await requireProjectByToken(input.token)
+    const report = await requireReportInProject(project.id, input.reportId)
+    assertUploadRateLimit(input.token, input.files.length)
+    return createPendingAttachmentUploads({
+      organizationId: report.organizationId,
+      bugReportId: report.id,
+      source: "client",
+      uploadedById: null,
+      files: input.files,
+    })
   })

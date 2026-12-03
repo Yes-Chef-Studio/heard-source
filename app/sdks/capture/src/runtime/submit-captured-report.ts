@@ -29,6 +29,7 @@ export function submitCapturedReport(input: {
   draft: CaptureSubmissionDraft
   media: CapturedMedia
   review: ReviewSnapshot
+  attachments?: File[]
   submitTransport?: CaptureSubmitTransport
   onProgress?: CaptureSubmitRequest["onProgress"]
 }): Promise<CaptureSubmitResult> {
@@ -60,6 +61,7 @@ export function submitCapturedReport(input: {
       media: input.media.blob,
       // Unique to the capture, and kept when markup is drawn onto it.
       captureId: input.media.objectUrl,
+      attachments: input.attachments?.length ? input.attachments : undefined,
     },
   })
 }

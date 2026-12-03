@@ -784,3 +784,66 @@ describe("default submit transport: sending the same report again", () => {
     expect(server.tickets.size).toBe(2)
   })
 })
+
+describe("attachments", () => {
+  it("uploads attached files and still finalizes with the activity log's encoding and size", async () => {
+    const puts: string[] = []
+    let finalizeBody: Record<string, unknown> | null = null
+    let sessionBody: Record<string, unknown> | null = null
+    const json = (body: unknown) =>
+      new Response(JSON.stringify(body), {
+        status: 200,
+        headers: { "content-type": "application/json" },
+      })
+    const target = (name: string) => ({
+      headers: {},
+      method: "PUT",
+      url: `https://storage.example.com/${name}`,
+    })
+
+    installFetchMock(async (input, init) => {
+      const url = String(input)
+      if (url.endsWith("/capture-token")) return json({ token: "tok" })
+      if (url.endsWith("/bug-report-upload-session")) {
+        sessionBody = JSON.parse(String(init?.body))
+        return json({
+          bugReportId: "br_att",
+          captureUpload: target("capture"),
+          debuggerUpload: target("debugger"),
+          attachmentUploads: [target("att-1"), target("att-2")],
+          finalizeToken: "fin",
+        })
+      }
+      if (url.startsWith("https://storage.example.com/")) {
+        puts.push(url.slice("https://storage.example.com/".length))
+        return new Response(null, { status: 200 })
+      }
+      if (url.endsWith("/bug-report-finalize")) {
+        finalizeBody = JSON.parse(String(init?.body))
+        return json({ id: "br_att", shareUrl: "/s/br_att" })
+      }
+      throw new Error(`Unexpected fetch: ${url}`)
+    })
+
+    const result = await defaultSubmitTransport({
+      ...request,
+      report: {
+        ...request.report,
+        attachments: [
+          new File(["png"], "mockup.png", { type: "image/png" }),
+          new File(["%PDF"], "brief.pdf", { type: "application/pdf" }),
+        ],
+      },
+    })
+
+    expect(result.reportId).toBe("br_att")
+    expect(sessionBody?.attachments).toEqual([
+      { name: "mockup.png", contentType: "image/png", size: 3 },
+      { name: "brief.pdf", contentType: "application/pdf", size: 4 },
+    ])
+    expect(puts.sort()).toEqual(["att-1", "att-2", "capture", "debugger"])
+    // Regression: with files attached, the log's encoding was lost and the server read gzip as JSON.
+    expect(finalizeBody?.debuggerContentEncoding).toBe("gzip")
+    expect(Number(finalizeBody?.debuggerSizeBytes)).toBeGreaterThan(0)
+  })
+})

@@ -4,6 +4,7 @@ import { createORPCClient } from "@orpc/client"
 import { RPCLink } from "@orpc/client/fetch"
 import type { Metadata } from "next"
 import type { ReactNode } from "react"
+import { HeardFeedbackTab } from "@/components/heard-feedback"
 import { rpcURL } from "@/lib/api-url"
 
 // Client share links are secret: never index them or leak them through referrers.
@@ -32,5 +33,10 @@ export async function generateMetadata({
 }
 
 export default function ShareLayout({ children }: { children: ReactNode }) {
-  return <div className="min-h-screen bg-muted/30">{children}</div>
+  return (
+    <div className="min-h-screen bg-muted/30">
+      {children}
+      <HeardFeedbackTab />
+    </div>
+  )
 }

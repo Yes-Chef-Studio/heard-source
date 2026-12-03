@@ -108,6 +108,8 @@ export const bugReportUploadSession = pgTable(
     captureKey: text("capture_key").notNull(),
     captureContentType: text("capture_content_type").notNull(),
     debuggerKey: text("debugger_key"),
+    // Files attached in the widget, waiting for their uploads: [{ id, key, name, contentType, size }].
+    attachments: jsonb("attachments"),
     metadata: jsonb("metadata"),
     deviceInfo: jsonb("device_info"),
     expiresAt: timestamp("expires_at").notNull(),
@@ -301,6 +303,45 @@ export const bugReportComment = pgTable(
       table.bugReportId,
       table.createdAt
     ),
+  ]
+)
+
+// Images and PDFs attached to a ticket: by the reporter in the widget (commentId null), or to a
+// comment by the team (dashboard) or the client (share link). Uploaded straight to storage, then
+// checked and marked ready when the ticket or comment is saved; "pending" ones were never used.
+// Never deleted, like the ticket itself (trigger in migration 0008).
+export const bugReportAttachment = pgTable(
+  "bug_report_attachment",
+  {
+    id: text("id").primaryKey(),
+    organizationId: text("organization_id")
+      .notNull()
+      .references(() => organization.id, { onDelete: "cascade" }),
+    bugReportId: text("bug_report_id")
+      .notNull()
+      .references(() => bugReport.id, { onDelete: "cascade" }),
+    commentId: text("comment_id").references(() => bugReportComment.id, {
+      onDelete: "cascade",
+    }),
+    // "reporter" (widget), "team" (signed-in member) or "client" (share link).
+    source: text("source").notNull(),
+    uploadedById: text("uploaded_by_id").references(() => user.id, {
+      onDelete: "set null",
+    }),
+    storageKey: text("storage_key").notNull().unique(),
+    fileName: text("file_name").notNull(),
+    contentType: text("content_type").notNull(),
+    sizeBytes: bigint("size_bytes", { mode: "number" }).notNull(),
+    status: text("status").default("pending").notNull(), // pending | ready
+    createdAt: timestamp("created_at").defaultNow().notNull(),
+    updatedAt: timestamp("updated_at")
+      .defaultNow()
+      .$onUpdate(() => new Date())
+      .notNull(),
+  },
+  (table) => [
+    index("bug_report_attachment_bugReportId_idx").on(table.bugReportId),
+    index("bug_report_attachment_commentId_idx").on(table.commentId),
   ]
 )
 

@@ -4,6 +4,7 @@ const bugReportArtifactKindValues = [
   "capture",
   "thumbnail",
   "debugger",
+  "attachment",
 ] as const
 
 export const bugReportArtifactKindSchema = z.enum(bugReportArtifactKindValues)

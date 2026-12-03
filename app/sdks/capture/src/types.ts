@@ -143,6 +143,8 @@ export interface CaptureSubmitRequest {
     media: Blob
     // The same for every attempt to send this capture.
     captureId?: string
+    // Heard: images and PDFs attached in the form, uploaded alongside the capture.
+    attachments?: File[]
   }
   // Told when Heard can't be reached and sending is being retried, and when it carries on.
   onProgress?: (state: "sending" | "retrying") => void

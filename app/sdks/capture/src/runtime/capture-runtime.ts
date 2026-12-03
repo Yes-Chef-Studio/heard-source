@@ -457,6 +457,7 @@ export class CaptureSdkRuntime implements CaptureRuntimeController {
         draft,
         media,
         review,
+        attachments: options?.attachments,
         submitTransport: this.submitTransport,
         onProgress: (state) => {
           this.mountedUi?.store.patchState({

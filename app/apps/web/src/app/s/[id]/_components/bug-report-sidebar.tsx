@@ -9,11 +9,12 @@ import {
   Terminal,
 } from "lucide-react"
 import type { ReactNode } from "react"
-
+import { AttachmentList } from "@/components/attachments/attachment-list"
 import {
   CategoryBadge,
   PriorityBadge,
 } from "@/components/bug-reports/category-picker"
+import { LinkifiedText } from "@/components/linkified-text"
 import { CommentsPanel } from "./comments-panel"
 import { NetworkRequestsPanel } from "./network-requests-panel"
 import { ReproductionStepsList } from "./reproduction-steps-list"
@@ -126,7 +127,12 @@ export function BugReportSidebar({
                 Isolate Context
               </h3>
               <div className="grid gap-3 text-sm">
-                <DetailRow className="break-all" label="URL" value={data.url} />
+                <DetailRow
+                  className="break-all"
+                  label="URL"
+                  linkify
+                  value={data.url}
+                />
                 <DetailRow label="Browser" value={deviceInfo?.browser} />
                 <DetailRow label="OS" value={deviceInfo?.os} />
                 <DetailRow label="Viewport" value={deviceInfo?.viewport} />
@@ -175,9 +181,21 @@ export function BugReportSidebar({
                     Description
                   </span>
                   <p className="min-h-[60px] whitespace-pre-wrap rounded-md border bg-muted/30 p-2 text-foreground text-sm leading-relaxed">
-                    {data.description || "No description provided."}
+                    {data.description ? (
+                      <LinkifiedText text={data.description} />
+                    ) : (
+                      "No description provided."
+                    )}
                   </p>
                 </div>
+                {data.files.length > 0 ? (
+                  <div>
+                    <span className="mb-1 block font-medium text-muted-foreground text-xs">
+                      Attachments
+                    </span>
+                    <AttachmentList attachments={data.files} />
+                  </div>
+                ) : null}
               </div>
             </div>
           </div>
@@ -260,11 +278,13 @@ function DetailRow({
   value,
   truncate,
   className,
+  linkify,
 }: {
   label: string
   value?: string | null
   truncate?: boolean
   className?: string
+  linkify?: boolean
 }) {
   if (!value) return null
   return (
@@ -278,7 +298,7 @@ function DetailRow({
         )}
         title={value}
       >
-        {value}
+        {linkify ? <LinkifiedText text={value} /> : value}
       </span>
     </div>
   )

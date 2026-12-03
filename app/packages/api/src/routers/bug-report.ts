@@ -5,6 +5,7 @@ import {
 import {
   addBugReportComment,
   archiveBugReportComment,
+  createCommentAttachmentUploads,
   listBugReportComments,
   restoreBugReportComment,
 } from "@crikket/bug-reports/procedures/comments"
@@ -34,6 +35,7 @@ import {
 } from "@crikket/bug-reports/procedures/projects"
 import {
   addSharedComment,
+  createSharedAttachmentUploads,
   getSharedProject,
   getSharedReport,
   listSharedReports,
@@ -72,6 +74,7 @@ export const bugReportRouter = {
   updateVisibility: updateBugReportVisibility,
   listComments: listBugReportComments,
   addComment: addBugReportComment,
+  createAttachmentUploads: createCommentAttachmentUploads,
   archiveComment: archiveBugReportComment,
   restoreComment: restoreBugReportComment,
 }
@@ -98,4 +101,5 @@ export const shareRouter = {
   listReports: listSharedReports,
   getReport: getSharedReport,
   addComment: addSharedComment,
+  createAttachmentUploads: createSharedAttachmentUploads,
 }

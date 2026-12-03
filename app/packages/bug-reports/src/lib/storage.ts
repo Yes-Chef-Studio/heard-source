@@ -27,6 +27,8 @@ export interface StorageProvider {
     url: string
   }>
   exists(filename: string): Promise<boolean>
+  // Size in bytes of a stored file, or null if it isn't there.
+  size(filename: string): Promise<number | null>
   read(filename: string): Promise<Buffer>
   remove(filename: string): Promise<void>
 }
@@ -158,6 +160,19 @@ export function createS3StorageProvider(
         return true
       } catch {
         return false
+      }
+    },
+    async size(filename: string): Promise<number | null> {
+      try {
+        const head = await client.send(
+          new HeadObjectCommand({
+            Bucket: options.bucket,
+            Key: filename,
+          })
+        )
+        return typeof head.ContentLength === "number" ? head.ContentLength : 0
+      } catch {
+        return null
       }
     },
     async read(filename: string): Promise<Buffer> {

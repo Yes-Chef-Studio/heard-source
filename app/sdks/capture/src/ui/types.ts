@@ -6,6 +6,8 @@ import type {
 
 export interface CaptureReviewSubmitOptions {
   screenshotBlobOverride?: Blob
+  // Heard: images and PDFs the reporter attached to the report.
+  attachments?: File[]
 }
 
 export interface CaptureUiState {

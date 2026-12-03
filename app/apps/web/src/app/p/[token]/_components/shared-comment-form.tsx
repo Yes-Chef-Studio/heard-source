@@ -6,8 +6,14 @@ import { Label } from "@crikket/ui/components/ui/label"
 import { Textarea } from "@crikket/ui/components/ui/textarea"
 import { useMutation } from "@tanstack/react-query"
 import { Loader2 } from "lucide-react"
-import { useEffect, useState } from "react"
+import { useCallback, useEffect, useState } from "react"
 
+import {
+  AttachmentButton,
+  AttachmentChips,
+  type CreateAttachmentUploads,
+  useAttachmentPicker,
+} from "@/components/attachments/attachment-picker"
 import { client } from "@/utils/orpc"
 
 // Same key the widget uses on the client's site. This page is on another origin, so it
@@ -72,16 +78,26 @@ export function SharedCommentForm({
 
   const askIdentity = !saved || editingIdentity
 
+  const createUploads = useCallback<CreateAttachmentUploads>(
+    (files) => client.share.createAttachmentUploads({ token, reportId, files }),
+    [token, reportId]
+  )
+  const attachments = useAttachmentPicker(createUploads)
+
   const post = useMutation({
-    mutationFn: async (input: Identity & { body: string }) =>
-      client.share.addComment({
+    mutationFn: async (input: Identity & { body: string }) => {
+      const attachmentIds = await attachments.upload()
+      return client.share.addComment({
         token,
         reportId,
         name: input.name.trim(),
         email: input.email.trim(),
         body: input.body,
-      }),
+        attachmentIds,
+      })
+    },
     onSuccess: (_result, input) => {
+      attachments.clear()
       const next = { name: input.name.trim(), email: input.email.trim() }
       saveIdentity(next)
       setSaved(next)
@@ -98,7 +114,8 @@ export function SharedCommentForm({
   // Takes the box's current value: a shortcut can fire before React re-renders.
   const submit = (text: string = draft) => {
     const body = text.trim()
-    if (!body) return
+    if (post.isPending) return
+    if (!(body || attachments.picked.length > 0)) return
     const who = askIdentity ? identity : (saved as Identity)
     const problem = validate(who)
     if (problem) {
@@ -177,20 +194,36 @@ export function SharedCommentForm({
             submit(event.currentTarget.value)
           }
         }}
+        onPaste={(event) => {
+          // Pasted screenshots are attached.
+          const files = Array.from(event.clipboardData.files)
+          if (files.length > 0) {
+            event.preventDefault()
+            attachments.add(files)
+          }
+        }}
         placeholder="Write a reply…"
         rows={3}
         value={draft}
       />
+      <AttachmentChips disabled={post.isPending} picker={attachments} />
       {error ? (
         <p className="text-destructive text-sm" role="alert">
           {error}
         </p>
       ) : null}
-      <div className="flex items-center gap-3">
-        <Button disabled={!draft.trim()} size="sm" type="submit">
+      <div className="flex flex-wrap items-center gap-2">
+        <Button
+          disabled={
+            post.isPending || !(draft.trim() || attachments.picked.length > 0)
+          }
+          size="sm"
+          type="submit"
+        >
           {post.isPending ? <Loader2 className="animate-spin" /> : null}
           Post reply
         </Button>
+        <AttachmentButton disabled={post.isPending} picker={attachments} />
         <span className="text-muted-foreground text-xs">
           The Yes Chef team sees your name and email.
         </span>

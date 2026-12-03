@@ -6,7 +6,9 @@ import type { Route } from "next"
 import Link from "next/link"
 import { useCallback, useMemo } from "react"
 
+import { AttachmentList } from "@/components/attachments/attachment-list"
 import { CategoryBadge } from "@/components/bug-reports/category-picker"
+import { LinkifiedText, toHref } from "@/components/linkified-text"
 import { TicketNav } from "@/components/ticket-nav"
 import { formatRelativeTime } from "@/lib/relative-time"
 import { type client, orpc } from "@/utils/orpc"
@@ -72,9 +74,12 @@ function Thread({ ticket }: { ticket: SharedTicket }) {
               {formatRelativeTime(comment.createdAt)}
             </span>
           </div>
-          <p className="mt-1 whitespace-pre-wrap break-words text-sm leading-relaxed">
-            {comment.body}
-          </p>
+          {comment.body ? (
+            <p className="mt-1 whitespace-pre-wrap break-words text-sm leading-relaxed">
+              <LinkifiedText text={comment.body} />
+            </p>
+          ) : null}
+          <AttachmentList attachments={comment.attachments} className="mt-2" />
         </li>
       ))}
     </ol>
@@ -113,6 +118,7 @@ export function SharedTicketView({
   }
 
   const ticket = query.data
+  const pageHref = ticket.url ? toHref(ticket.url) : null
   return (
     <ShareShell token={token}>
       <div className="mb-4 flex items-center justify-between gap-3">
@@ -146,10 +152,10 @@ export function SharedTicketView({
               {ticket.reporterName ? `${ticket.reporterName} · ` : ""}
               {formatRelativeTime(ticket.createdAt)}
             </p>
-            {ticket.url ? (
+            {pageHref ? (
               <a
                 className="inline-flex max-w-full items-center gap-1 text-sm underline-offset-2 hover:underline"
-                href={ticket.url}
+                href={pageHref}
                 rel="noopener noreferrer"
                 target="_blank"
               >
@@ -159,9 +165,10 @@ export function SharedTicketView({
             ) : null}
             {ticket.description ? (
               <p className="whitespace-pre-wrap rounded-lg border bg-background p-3 text-sm leading-relaxed">
-                {ticket.description}
+                <LinkifiedText text={ticket.description} />
               </p>
             ) : null}
+            <AttachmentList attachments={ticket.files} />
           </div>
           <section className="space-y-3">
             <h2 className="font-semibold">Comments</h2>

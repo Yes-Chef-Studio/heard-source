@@ -8,6 +8,7 @@ import {
 } from "@crikket/shared/constants/priorities"
 import { ORPCError } from "@orpc/server"
 import { eq } from "drizzle-orm"
+import { listReadyAttachments } from "../lib/attachments"
 import { resolveCaptureUrl } from "../lib/storage"
 import {
   assertBugReportAccessById,
@@ -59,9 +60,10 @@ export const getBugReportById = o
     const priority = priorityValues.includes(report.priority as Priority)
       ? (report.priority as Priority)
       : DEFAULT_PRIORITY
-    const attachmentUrl = await resolveCaptureUrl({
-      captureKey: report.captureKey,
-    })
+    const [attachmentUrl, attachments] = await Promise.all([
+      resolveCaptureUrl({ captureKey: report.captureKey }),
+      listReadyAttachments(report.id),
+    ])
 
     return {
       id: report.id,
@@ -74,6 +76,8 @@ export const getBugReportById = o
       url: report.url,
       attachmentUrl,
       attachmentType: report.attachmentType,
+      // Files the reporter attached in the widget.
+      files: attachments.report,
       submissionStatus: report.submissionStatus,
       debuggerIngestionStatus: report.debuggerIngestionStatus,
       debuggerIngestionError: report.debuggerIngestionError,

@@ -5,6 +5,16 @@ import { ORPCError } from "@orpc/server"
 import { and, asc, eq, sql } from "drizzle-orm"
 import { nanoid } from "nanoid"
 import { z } from "zod"
+import {
+  type AttachmentItem,
+  type AttachmentUploadTarget,
+  attachmentFilesSchema,
+  attachmentIdsSchema,
+  claimAttachmentsForComment,
+  createPendingAttachmentUploads,
+  findClaimableAttachments,
+  listReadyAttachments,
+} from "../lib/attachments"
 import type { SessionContext } from "../lib/utils"
 import { protectedProcedure } from "./context"
 import { requireActiveOrgId } from "./helpers"
@@ -24,6 +34,7 @@ export interface BugReportCommentItem {
   isOwn: boolean
   // Set when its author archived it: clients no longer see it.
   archivedAt: string | null
+  attachments: AttachmentItem[]
 }
 
 // One thread per report, shared with the client on the project's share link.
@@ -95,6 +106,7 @@ export const listBugReportComments = protectedProcedure
         )
       )
       .orderBy(asc(bugReportComment.createdAt))
+    const { byComment } = await listReadyAttachments(input.bugReportId)
 
     return rows.map((row) => ({
       id: row.id,
@@ -104,28 +116,64 @@ export const listBugReportComments = protectedProcedure
       source: row.source === "client" ? "client" : "team",
       isOwn: row.authorId === context.session.user.id,
       archivedAt: row.archivedAt?.toISOString() ?? null,
+      attachments: byComment.get(row.id) ?? [],
     }))
+  })
+
+// Upload URLs for files to attach to the next comment. They show once the comment is posted.
+export const createCommentAttachmentUploads = protectedProcedure
+  .input(
+    z.object({
+      bugReportId: z.string().min(1),
+      files: attachmentFilesSchema.min(1),
+    })
+  )
+  .handler(async ({ context, input }): Promise<AttachmentUploadTarget[]> => {
+    const organizationId = requireActiveOrgId(context.session)
+    await requireReportInOrg(input.bugReportId, organizationId)
+    return createPendingAttachmentUploads({
+      organizationId,
+      bugReportId: input.bugReportId,
+      source: "team",
+      uploadedById: context.session.user.id,
+      files: input.files,
+    })
   })
 
 export const addBugReportComment = protectedProcedure
   .input(
     z.object({
       bugReportId: z.string().min(1),
-      body: z.string().trim().min(1).max(5000),
+      // May be empty when files are attached.
+      body: z.string().trim().max(5000),
+      attachmentIds: attachmentIdsSchema,
     })
   )
   .handler(async ({ context, input }): Promise<{ id: string }> => {
     const organizationId = requireActiveOrgId(context.session)
     await requireReportInOrg(input.bugReportId, organizationId)
+    if (!input.body && input.attachmentIds.length === 0) {
+      throw new ORPCError("BAD_REQUEST", {
+        message: "Write a comment or attach a file.",
+      })
+    }
+    const attachments = await findClaimableAttachments({
+      bugReportId: input.bugReportId,
+      source: "team",
+      ids: input.attachmentIds,
+    })
 
     const id = nanoid(12)
-    await db.insert(bugReportComment).values({
-      id,
-      bugReportId: input.bugReportId,
-      organizationId,
-      authorId: context.session.user.id,
-      source: "team",
-      body: input.body,
+    await db.transaction(async (tx) => {
+      await tx.insert(bugReportComment).values({
+        id,
+        bugReportId: input.bugReportId,
+        organizationId,
+        authorId: context.session.user.id,
+        source: "team",
+        body: input.body,
+      })
+      await claimAttachmentsForComment(tx, { commentId: id, attachments })
     })
     return { id }
   })

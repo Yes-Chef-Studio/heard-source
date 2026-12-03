@@ -4,6 +4,7 @@ import {
   type DirectUploadTarget,
   uploadArtifactToStorage,
 } from "@crikket/capture-core/upload/client"
+import { resolveAttachmentContentType } from "@crikket/shared/constants/attachments"
 import type { CaptureSubmitRequest, CaptureSubmitResult } from "../types"
 import {
   createRetrier,
@@ -121,6 +122,11 @@ function fingerprintOf(request: CaptureSubmitRequest): string | null {
     report.priority,
     report.category ?? null,
     report.reporter ?? null,
+    (report.attachments ?? []).map((file) => [
+      file.name,
+      file.size,
+      file.lastModified,
+    ]),
   ])
 }
 
@@ -229,9 +235,19 @@ async function uploadAndFinalize(
   debuggerArtifactReady: ReturnType<typeof buildDebuggerArtifactForUpload>,
   retry: Retrier
 ): Promise<CaptureSubmitResult> {
-  // The picture and the activity log go to storage side by side rather than one after the other.
-  const [, debuggerArtifact] = await Promise.all([
+  // The picture, the activity log and any attached files go to storage side by side.
+  const attachments = request.report.attachments ?? []
+  // A server too old to take attachments sends no upload targets; the report goes without them.
+  const attachmentsUploaded = Promise.all(
+    session.attachmentUploads.map((target, index) => {
+      const file = attachments[index]
+      return file ? retry(() => upload(target, file)) : Promise.resolve()
+    })
+  )
+  // Fixed positions: the activity log's result is always the third, whatever is attached.
+  const [, , debuggerArtifact] = await Promise.all([
     retry(() => upload(session.captureUpload, request.report.media)),
+    attachmentsUploaded,
     debuggerArtifactReady.then(async (artifact) => {
       const target = session.debuggerUpload
       if (target && artifact) {
@@ -334,6 +350,7 @@ function toSendError(
 }
 
 function buildUploadSessionRequest(request: CaptureSubmitRequest): {
+  attachments?: Array<{ name: string; contentType: string; size: number }>
   attachmentType: CaptureSubmitRequest["report"]["captureType"]
   captureContentType?: string
   category: NonNullable<CaptureSubmitRequest["report"]["category"]> | null
@@ -374,6 +391,12 @@ function buildUploadSessionRequest(request: CaptureSubmitRequest): {
     captureContentType: request.report.media.type || undefined,
     debuggerSummary: request.report.debuggerSummary,
     hasDebuggerPayload: Boolean(request.report.debuggerPayload),
+    attachments: request.report.attachments?.map((file) => ({
+      name: file.name,
+      // The form only takes files with a known type.
+      contentType: resolveAttachmentContentType(file) ?? file.type,
+      size: file.size,
+    })),
   }
 }
 
@@ -582,6 +605,7 @@ function parseUploadSessionPayload(payload: unknown): {
   bugReportId: string
   captureUpload: DirectUploadTarget
   debuggerUpload?: DirectUploadTarget
+  attachmentUploads: DirectUploadTarget[]
   finalizeToken?: string
 } {
   if (!isRecord(payload)) {
@@ -600,6 +624,9 @@ function parseUploadSessionPayload(payload: unknown): {
     debuggerUpload: payload.debuggerUpload
       ? parseUploadTarget(payload.debuggerUpload)
       : undefined,
+    attachmentUploads: Array.isArray(payload.attachmentUploads)
+      ? payload.attachmentUploads.map(parseUploadTarget)
+      : [],
     finalizeToken:
       typeof payload.finalizeToken === "string"
         ? payload.finalizeToken

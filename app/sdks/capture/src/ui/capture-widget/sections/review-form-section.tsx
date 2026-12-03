@@ -1,8 +1,15 @@
+import {
+  ATTACHMENT_ACCEPT,
+  ATTACHMENT_MAX_COUNT,
+  checkAttachmentFiles,
+  formatAttachmentSize,
+} from "@crikket/shared/constants/attachments"
 import { NO_CATEGORY_LABEL } from "@crikket/shared/constants/categories"
 import { getPriorityColor } from "@crikket/shared/constants/priorities"
 import { useEffect, useRef, useState } from "react"
 import type { CaptureSubmissionDraft } from "../../../types"
 import type { CaptureReviewSubmitOptions, CaptureUiState } from "../../types"
+import { CloseSmallIcon, PaperclipIcon } from "../components/icons"
 import { MediaPreview } from "../components/media-preview"
 import { Button } from "../components/primitives/button"
 import { cn } from "../components/primitives/cn"
@@ -134,6 +141,84 @@ function CategoryField(props: {
   )
 }
 
+// Heard: images and PDFs to send with the report. Kept in memory only, not in the saved draft.
+function AttachmentsField(props: {
+  disabled: boolean
+  files: File[]
+  formKey: string
+  onAdd: (files: File[]) => void
+  onRemove: (index: number) => void
+  problem: string | null
+}): React.JSX.Element {
+  const inputRef = useRef<HTMLInputElement>(null)
+  const id = `${props.formKey}-attachments`
+  return (
+    <Field>
+      <Label htmlFor={id}>
+        Attachments{" "}
+        <span className="font-normal text-muted-foreground">(optional)</span>
+      </Label>
+      <input
+        accept={ATTACHMENT_ACCEPT}
+        className="hidden"
+        id={id}
+        multiple
+        onChange={(event) => {
+          props.onAdd(Array.from(event.currentTarget.files ?? []))
+          event.currentTarget.value = ""
+        }}
+        ref={inputRef}
+        type="file"
+      />
+      {props.files.length > 0 ? (
+        <ul className="m-0 grid list-none gap-1.5 p-0">
+          {props.files.map((file, index) => (
+            <li
+              className="flex items-center gap-2 rounded-md border bg-muted/40 py-1 pr-1 pl-2 text-sm"
+              key={`${file.name}-${file.size}-${file.lastModified}`}
+            >
+              <PaperclipIcon className="shrink-0 text-muted-foreground" />
+              <span className="min-w-0 flex-1 truncate">{file.name}</span>
+              <span className="shrink-0 text-muted-foreground text-xs">
+                {formatAttachmentSize(file.size)}
+              </span>
+              <button
+                aria-label={`Remove ${file.name}`}
+                className="rounded p-1 text-muted-foreground hover:bg-muted hover:text-foreground"
+                disabled={props.disabled}
+                onClick={() => props.onRemove(index)}
+                type="button"
+              >
+                <CloseSmallIcon />
+              </button>
+            </li>
+          ))}
+        </ul>
+      ) : null}
+      {props.files.length < ATTACHMENT_MAX_COUNT ? (
+        <Button
+          className="h-9 w-fit gap-2"
+          disabled={props.disabled}
+          onClick={() => inputRef.current?.click()}
+          type="button"
+          variant="outline"
+        >
+          <PaperclipIcon />
+          Add images or PDFs
+        </Button>
+      ) : null}
+      {props.problem ? (
+        <FieldError errors={[props.problem]} />
+      ) : (
+        <p className="m-0 text-muted-foreground text-xs">
+          Up to {ATTACHMENT_MAX_COUNT} files, 10 MB each. You can also paste an
+          image into Details.
+        </p>
+      )}
+    </Field>
+  )
+}
+
 // The form was filled in with what the reviewer wrote earlier and didn't send.
 function RestoredDraftNote(props: {
   disabled: boolean
@@ -170,6 +255,75 @@ function RetryingNote(props: { shown: boolean }): React.JSX.Element | null {
   )
 }
 
+// Markup is drawn onto the screenshot as part of sending, so that if it fails the reporter is told.
+function submitReview(input: {
+  annotations: ScreenshotAnnotation[]
+  draft: CaptureSubmissionDraft
+  files: File[]
+  media: CaptureUiState["media"]
+  onSubmit: ReviewFormSectionProps["onSubmit"]
+}): Promise<void> {
+  const { annotations, draft, files, media } = input
+  const hasMarkup =
+    media?.captureType === "screenshot" && annotations.length > 0
+  if (!hasMarkup && files.length === 0) {
+    return input.onSubmit(draft)
+  }
+  return input.onSubmit(draft, async () => {
+    const screenshotBlobOverride =
+      hasMarkup && media
+        ? await createAnnotatedScreenshotBlob({
+            annotations,
+            imageUrl: media.objectUrl,
+            sourceType: media.blob.type,
+          })
+        : null
+    return {
+      ...(screenshotBlobOverride ? { screenshotBlobOverride } : undefined),
+      ...(files.length > 0 ? { attachments: files } : undefined),
+    }
+  })
+}
+
+// Pasted images (a screenshot from the clipboard, say) are attached rather than ignored.
+function attachPasted(
+  event: React.ClipboardEvent,
+  add: (files: File[]) => void
+): void {
+  const pasted = Array.from(event.clipboardData.files)
+  if (pasted.length === 0) return
+  event.preventDefault()
+  add(pasted)
+}
+
+// Heard: the files picked to send with the report, kept in memory only.
+function useAttachmentFiles() {
+  const [files, setFiles] = useState<File[]>([])
+  const [problem, setProblem] = useState<string | null>(null)
+  const filesRef = useRef(files)
+  filesRef.current = files
+  return {
+    files,
+    filesRef,
+    problem,
+    add: (picked: File[]): void => {
+      const checked = checkAttachmentFiles(picked, filesRef.current.length)
+      setProblem(checked.problem)
+      if (checked.accepted.length > 0) {
+        setFiles((current) => [...current, ...checked.accepted])
+      }
+    },
+    remove: (index: number): void => {
+      setFiles((current) => current.filter((_, i) => i !== index))
+      setProblem(null)
+    },
+    clear: (): void => {
+      setFiles([])
+      setProblem(null)
+    },
+  }
+}
+
 export function ReviewFormSection({
   formKey,
   isSubmitting,
@@ -181,6 +335,9 @@ export function ReviewFormSection({
   onSubmit,
 }: ReviewFormSectionProps): React.JSX.Element {
   const [annotations, setAnnotations] = useState<ScreenshotAnnotation[]>([])
+  const attachments = useAttachmentFiles()
+  const locked = state.busy || isSubmitting
+  const filesRef = attachments.filesRef
   const previousMediaObjectUrlRef = useRef(state.media?.objectUrl)
 
   useEffect(() => {
@@ -204,22 +361,14 @@ export function ReviewFormSection({
   const form = useReviewForm({
     initialDraft: state.reviewDraft,
     onChange: onDraftChange,
-    onSubmit: (draft) => {
-      const media = state.media
-      if (media?.captureType !== "screenshot" || annotations.length === 0) {
-        return onSubmit(draft)
-      }
-
-      // Drawn as part of sending, so that if it fails the reporter is told.
-      return onSubmit(draft, async () => {
-        const screenshotBlobOverride = await createAnnotatedScreenshotBlob({
-          annotations,
-          imageUrl: media.objectUrl,
-          sourceType: media.blob.type,
-        })
-        return screenshotBlobOverride ? { screenshotBlobOverride } : undefined
-      })
-    },
+    onSubmit: (draft) =>
+      submitReview({
+        annotations,
+        draft,
+        files: filesRef.current,
+        media: state.media,
+        onSubmit,
+      }),
   })
 
   const showReporterFields =
@@ -235,7 +384,7 @@ export function ReviewFormSection({
         <div className="flex min-h-0 flex-1 flex-col overflow-auto p-4 lg:p-5">
           <ReviewMedia
             annotations={annotations}
-            disabled={state.busy || isSubmitting}
+            disabled={locked}
             onAnnotationsChange={setAnnotations}
             onRetakeScreenshot={onRetakeScreenshot}
             state={state}
@@ -251,6 +400,7 @@ export function ReviewFormSection({
               disabled={isSubmitting}
               onClear={() => {
                 form.clear()
+                attachments.clear()
                 onDiscardDraft()
               }}
               shown={state.draftRestored}
@@ -365,6 +515,7 @@ export function ReviewFormSection({
                 onChange={(event) => {
                   form.setFieldValue("description", event.currentTarget.value)
                 }}
+                onPaste={(event) => attachPasted(event, attachments.add)}
                 placeholder="What did you expect to see? Anything else we should know?"
                 value={form.draft.description}
               />
@@ -372,6 +523,15 @@ export function ReviewFormSection({
                 <FieldError errors={[form.visibleErrors.description]} />
               ) : null}
             </Field>
+
+            <AttachmentsField
+              disabled={locked}
+              files={attachments.files}
+              formKey={formKey}
+              onAdd={attachments.add}
+              onRemove={attachments.remove}
+              problem={attachments.problem}
+            />
 
             <Field data-invalid={Boolean(form.visibleErrors.priority)}>
               <Label htmlFor={`${formKey}-priority`}>
@@ -432,16 +592,12 @@ export function ReviewFormSection({
             />
             <RetryingNote shown={isSubmitting && state.sendRetrying} />
             <div className="grid grid-cols-2 gap-3 pt-1">
-              <Button
-                className="h-10 w-full"
-                disabled={state.busy || isSubmitting}
-                type="submit"
-              >
+              <Button className="h-10 w-full" disabled={locked} type="submit">
                 {isSubmitting ? "Sending…" : "Send report"}
               </Button>
               <Button
                 className="h-10 w-full"
-                disabled={state.busy || isSubmitting}
+                disabled={locked}
                 onClick={onCancel}
                 type="button"
                 variant="outline"

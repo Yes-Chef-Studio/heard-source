@@ -24,6 +24,7 @@ import {
   FolderOpen,
   Inbox,
   KeyRound,
+  ScrollText,
   UserRound,
 } from "lucide-react"
 import type { Route } from "next"
@@ -32,6 +33,7 @@ import { usePathname } from "next/navigation"
 import type * as React from "react"
 import { TeamSwitcher } from "@/components/team-switcher"
 import { UserNav } from "@/components/user-nav"
+import { latestRelease } from "@/content/changelog"
 import { orpc } from "@/utils/orpc"
 
 type Organization = typeof authClient.$Infer.Organization
@@ -61,6 +63,14 @@ const navPrimary = [
     isActive: (path: string) => path.startsWith("/notifications"),
     icon: Bell,
     showUnread: true,
+  },
+  {
+    // Public page, also linked from client links.
+    title: "Changelog",
+    url: "/changelog" as const,
+    isActive: (path: string) => path.startsWith("/changelog"),
+    icon: ScrollText,
+    showVersion: true,
   },
 ]
 
@@ -141,6 +151,11 @@ export function AppSidebar({
                     <span>{item.title}</span>
                   </SidebarMenuButton>
                   {"showUnread" in item ? <UnreadBadge /> : null}
+                  {"showVersion" in item ? (
+                    <SidebarMenuBadge className="font-mono text-muted-foreground">
+                      v{latestRelease?.version}
+                    </SidebarMenuBadge>
+                  ) : null}
                 </SidebarMenuItem>
               ))}
             </SidebarMenu>

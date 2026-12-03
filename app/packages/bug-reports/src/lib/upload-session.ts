@@ -1,6 +1,7 @@
 import { db } from "@crikket/db"
 import {
   bugReport,
+  bugReportAttachment,
   bugReportUploadSession,
 } from "@crikket/db/schema/bug-report"
 import {
@@ -23,6 +24,13 @@ import {
   buildCaptureArtifactKey,
   buildDebuggerArtifactKey,
 } from "./artifact-storage"
+import {
+  type AttachmentUploadTarget,
+  assertAttachmentsUploaded,
+  attachmentFilesSchema,
+  parsePlannedAttachments,
+  planAttachmentUploads,
+} from "./attachments"
 import type { PersistBugReportDebuggerDataResult } from "./debugger"
 import {
   assertCreateBugReportEntitlements,
@@ -91,6 +99,8 @@ export const createBugReportUploadSessionInputSchema = z.object({
   captureContentType: z.string().max(MAX_CONTENT_TYPE_LENGTH).optional(),
   hasDebuggerPayload: z.boolean().default(false),
   debuggerSummary: debuggerSummarySchema.optional(),
+  // Heard: images and PDFs the reporter attached in the widget (name, type, size).
+  attachments: attachmentFilesSchema.optional(),
 })
 
 export const finalizeBugReportUploadInputSchema = z.object({
@@ -181,6 +191,8 @@ export async function createBugReportUploadSession(input: {
     method: "PUT"
     url: string
   }
+  // Same order as the attachments asked for.
+  attachmentUploads: AttachmentUploadTarget[]
 }> {
   await assertCreateBugReportEntitlements({
     organizationId: input.organizationId,
@@ -213,6 +225,11 @@ export async function createBugReportUploadSession(input: {
           bugReportId,
         })
       : null
+    const attachmentPlan = await planAttachmentUploads({
+      organizationId: input.organizationId,
+      bugReportId,
+      files: input.input.attachments ?? [],
+    })
 
     await db.insert(bugReportUploadSession).values({
       id: bugReportId,
@@ -231,6 +248,9 @@ export async function createBugReportUploadSession(input: {
       captureKey,
       captureContentType,
       debuggerKey,
+      attachments: attachmentPlan.planned.length
+        ? attachmentPlan.planned
+        : null,
       visibility: input.input.visibility,
       deviceInfo: input.input.deviceInfo,
       metadata: {
@@ -258,6 +278,7 @@ export async function createBugReportUploadSession(input: {
       captureUpload,
       debuggerKey,
       debuggerUpload,
+      attachmentUploads: attachmentPlan.uploads,
     }
   })
 
@@ -274,6 +295,7 @@ export async function createBugReportUploadSession(input: {
             key: result.debuggerKey,
           }
         : undefined,
+    attachmentUploads: result.attachmentUploads,
   }
 }
 
@@ -349,6 +371,10 @@ export async function finalizeBugReportUpload(input: {
     })
   }
 
+  // Heard: every attached file must be in storage, within the limit, before the ticket is saved.
+  const attachments = parsePlannedAttachments(uploadSession.attachments)
+  const attachmentSizes = await assertAttachmentsUploaded(attachments)
+
   // The type the upload URL was signed for is what the object was stored with; the finalize
   // request can only fill it in when the session has none.
   const captureContentType = resolveCaptureContentType({
@@ -399,6 +425,22 @@ export async function finalizeBugReportUpload(input: {
       status: DEFAULT_BUG_REPORT_STATUS,
       metadata: uploadSession.metadata,
     })
+
+    if (attachments.length > 0) {
+      await tx.insert(bugReportAttachment).values(
+        attachments.map((file) => ({
+          id: file.id,
+          organizationId: uploadSession.organizationId,
+          bugReportId: uploadSession.id,
+          source: "reporter",
+          storageKey: file.key,
+          fileName: file.name,
+          contentType: file.contentType,
+          sizeBytes: attachmentSizes.get(file.key) ?? file.size,
+          status: "ready",
+        }))
+      )
+    }
 
     await tx
       .delete(bugReportUploadSession)

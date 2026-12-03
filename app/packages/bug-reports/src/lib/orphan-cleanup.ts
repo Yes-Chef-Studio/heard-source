@@ -1,6 +1,7 @@
 import { db } from "@crikket/db"
 import { bugReportUploadSession } from "@crikket/db/schema/bug-report"
 import { and, eq, lte } from "drizzle-orm"
+import { parsePlannedAttachments } from "./attachments"
 import { resolvePendingBugReportUploadSessionArtifactKeys } from "./orphan-cleanup-utils"
 import { removeArtifactEventually } from "./storage"
 
@@ -12,6 +13,7 @@ export async function runStalePendingBugReportCleanupPass(options?: {
   const staleSessions = await db.query.bugReportUploadSession.findMany({
     where: lte(bugReportUploadSession.expiresAt, new Date()),
     columns: {
+      attachments: true,
       captureKey: true,
       debuggerKey: true,
       id: true,
@@ -44,6 +46,13 @@ export async function runStalePendingBugReportCleanupPass(options?: {
       await removeArtifactEventually({
         artifactKind: "debugger",
         objectKey: debuggerObjectKey,
+      })
+    }
+
+    for (const attachment of parsePlannedAttachments(session.attachments)) {
+      await removeArtifactEventually({
+        artifactKind: "attachment",
+        objectKey: attachment.key,
       })
     }
 

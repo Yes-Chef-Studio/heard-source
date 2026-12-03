@@ -91,6 +91,7 @@ export async function handleCaptureUploadSession(input: {
         bugReportId: result.bugReportId,
         captureUpload: result.captureUpload,
         debuggerUpload: result.debuggerUpload,
+        attachmentUploads: result.attachmentUploads,
         finalizeToken: finalizeAuthorization?.token,
         finalizeTokenExpiresAt: finalizeAuthorization?.expiresAt,
       },
