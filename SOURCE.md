@@ -6,4 +6,4 @@ GNU Affero General Public License v3.0 (see LICENSE).
 
 This repository holds the complete source of the version currently in use.
 
-Published from commit `c58d9f4352d5c2390394bbfbeb1441b122efa126` on 2026-12-03.
+Published from commit `3f58fe9ab76bdb0a163564b55a57ea9fe51f8e9d` on 2026-12-03.

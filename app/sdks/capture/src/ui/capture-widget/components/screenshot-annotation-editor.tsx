@@ -64,7 +64,13 @@ export function ScreenshotAnnotationEditor(props: {
   const [draftAnnotation, setDraftAnnotation] =
     useState<ScreenshotAnnotation | null>(null)
   const draftAnnotationRef = useRef<ScreenshotAnnotation | null>(null)
-  const [areaSize, setAreaSize] = useState({ width: 0, height: 0 })
+  // bounded: the area has a height of its own (it scrolls). On phones it doesn't: the screenshot
+  // takes the full width at its full height and the whole review screen scrolls instead.
+  const [areaSize, setAreaSize] = useState({
+    width: 0,
+    height: 0,
+    bounded: false,
+  })
 
   useEffect(() => {
     annotationsRef.current = props.annotations
@@ -109,6 +115,7 @@ export function ScreenshotAnnotationEditor(props: {
       setAreaSize({
         width: Math.floor(entry.contentRect.width),
         height: Math.floor(entry.contentRect.height),
+        bounded: getComputedStyle(container).overflowY !== "visible",
       })
     })
 
@@ -126,7 +133,9 @@ export function ScreenshotAnnotationEditor(props: {
   // Fit the screenshot inside the space it has, as large as possible, so it can be marked up
   // without scrolling.
   const fitsByHeight =
-    areaSize.height >= MIN_FIT_HEIGHT && areaSize.width >= MIN_FIT_WIDTH
+    areaSize.bounded &&
+    areaSize.height >= MIN_FIT_HEIGHT &&
+    areaSize.width >= MIN_FIT_WIDTH
   const displayWidth = Math.max(
     fitsByHeight
       ? Math.min(areaSize.width, Math.floor(areaSize.height / aspectRatio))
@@ -308,9 +317,10 @@ export function ScreenshotAnnotationEditor(props: {
   }
 
   return (
-    <div className="grid min-h-0 flex-1 grid-rows-[auto_minmax(0,1fr)]">
+    <div className="grid grid-rows-[auto_auto] lg:min-h-0 lg:flex-1 lg:grid-rows-[auto_minmax(0,1fr)]">
       <div className="grid gap-2 pb-4">
-        <p className="m-0 text-muted-foreground text-sm">
+        {/* Room for the close button, which sits over this line on phones. */}
+        <p className="m-0 pr-8 text-muted-foreground text-sm lg:pr-0">
           Draw on the screenshot to show us where the issue is.
         </p>
         <div className="flex flex-wrap items-center gap-3 rounded-xl border bg-card p-1.5 shadow-sm">
@@ -416,7 +426,7 @@ export function ScreenshotAnnotationEditor(props: {
         </div>
       </div>
 
-      <div className="min-h-0 overflow-auto" ref={containerRef}>
+      <div className="lg:min-h-0 lg:overflow-auto" ref={containerRef}>
         <div className="flex min-h-full items-center justify-center">
           <div className="shrink-0" style={{ width: displayWidth }}>
             {loadedImage ? (

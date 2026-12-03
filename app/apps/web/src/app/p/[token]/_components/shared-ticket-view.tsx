@@ -137,7 +137,7 @@ export function SharedTicketView({
           token={token}
         />
       </div>
-      <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_380px]">
+      <div className="grid grid-cols-1 gap-6 lg:grid-cols-[minmax(0,1fr)_380px]">
         <Media ticket={ticket} />
         <div className="space-y-5">
           <div className="space-y-2">

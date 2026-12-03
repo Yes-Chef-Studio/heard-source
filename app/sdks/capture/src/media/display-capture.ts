@@ -30,6 +30,19 @@ function createDisplayStreamOptions(
   }
 }
 
+// Heard: phone and tablet browsers can't record the screen (no getDisplayMedia, or one that
+// always fails), so the widget only offers a screenshot there.
+export function canRecordScreen(): boolean {
+  if (typeof navigator === "undefined") return false
+  if (typeof navigator.mediaDevices?.getDisplayMedia !== "function")
+    return false
+  const touchOnly =
+    typeof window.matchMedia === "function" &&
+    window.matchMedia("(pointer: coarse)").matches &&
+    !window.matchMedia("(any-pointer: fine)").matches
+  return !touchOnly
+}
+
 export async function requestDisplayStream(
   audio: boolean
 ): Promise<MediaStream> {

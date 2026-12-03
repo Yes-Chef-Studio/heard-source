@@ -69,7 +69,7 @@ function ReviewMedia(props: {
   }
 
   return (
-    <div className="flex flex-1 items-center justify-center">
+    <div className="flex items-center justify-center lg:flex-1">
       <div className="aspect-video w-full overflow-hidden rounded-xl border border-border/70 bg-black">
         <MediaPreview media={media} />
       </div>
@@ -153,7 +153,7 @@ function AttachmentsField(props: {
   const inputRef = useRef<HTMLInputElement>(null)
   const id = `${props.formKey}-attachments`
   return (
-    <Field>
+    <Field className="min-w-0 grid-cols-1">
       <Label htmlFor={id}>
         Attachments{" "}
         <span className="font-normal text-muted-foreground">(optional)</span>
@@ -171,10 +171,10 @@ function AttachmentsField(props: {
         type="file"
       />
       {props.files.length > 0 ? (
-        <ul className="m-0 grid list-none gap-1.5 p-0">
+        <ul className="m-0 grid min-w-0 list-none grid-cols-1 gap-1.5 p-0">
           {props.files.map((file, index) => (
             <li
-              className="flex items-center gap-2 rounded-md border bg-muted/40 py-1 pr-1 pl-2 text-sm"
+              className="flex min-w-0 items-center gap-2 rounded-md border bg-muted/40 py-1 pr-1 pl-2 text-sm"
               key={`${file.name}-${file.size}-${file.lastModified}`}
             >
               <PaperclipIcon className="shrink-0 text-muted-foreground" />
@@ -377,11 +377,15 @@ export function ReviewFormSection({
 
   return (
     <section
-      className="grid h-full min-h-0 gap-0 lg:grid-cols-[minmax(0,1fr)_340px]"
+      // Phones: one page that scrolls, with the whole screenshot shown at full width (swiping on it
+      // draws, so it must not be a scroll area of its own). Rows take their full content
+      // (auto-rows-max): sized from min-h-[320px] instead, the form overlapped the screenshot.
+      // Wide screens: side by side.
+      className="grid h-full min-h-0 auto-rows-max grid-cols-1 content-start gap-0 overflow-y-auto lg:auto-rows-auto lg:grid-cols-[minmax(0,1fr)_340px] lg:content-stretch lg:overflow-hidden"
       key={formKey}
     >
       <div className="flex min-h-[320px] min-w-0 flex-col border-b bg-muted/20 lg:border-r lg:border-b-0">
-        <div className="flex min-h-0 flex-1 flex-col overflow-auto p-4 lg:p-5">
+        <div className="flex flex-col p-4 lg:min-h-0 lg:flex-1 lg:overflow-auto lg:p-5">
           <ReviewMedia
             annotations={annotations}
             disabled={locked}
@@ -392,8 +396,9 @@ export function ReviewFormSection({
         </div>
       </div>
 
-      <div className="min-h-0 overflow-y-auto p-6 pt-7 lg:px-7">
-        <div className="grid gap-6">
+      <div className="p-6 pt-7 lg:min-h-0 lg:overflow-y-auto lg:px-7">
+        {/* One shrinkable column (grid-cols-1): a long file name gets "…" instead of widening the form. */}
+        <div className="grid grid-cols-1 gap-6">
           <div className="grid gap-1">
             <p className="m-0 pr-10 font-semibold text-lg">Report an issue</p>
             <RestoredDraftNote
@@ -407,7 +412,7 @@ export function ReviewFormSection({
             />
           </div>
 
-          <form className="grid gap-6" onSubmit={form.handleSubmit}>
+          <form className="grid grid-cols-1 gap-6" onSubmit={form.handleSubmit}>
             {showReporterFields ? (
               <div className="grid grid-cols-2 gap-3">
                 <Field data-invalid={Boolean(form.visibleErrors.reporterName)}>

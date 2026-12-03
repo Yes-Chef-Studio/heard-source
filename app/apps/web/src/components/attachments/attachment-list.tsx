@@ -26,7 +26,7 @@ export function AttachmentList({
   const documents = attachments.filter((a) => !isImageAttachment(a.contentType))
 
   return (
-    <div className={cn("space-y-2", className)}>
+    <div className={cn("min-w-0 space-y-2", className)}>
       {images.length > 0 ? (
         <div className="flex flex-wrap gap-2">
           {images.map((image) => (
@@ -49,17 +49,17 @@ export function AttachmentList({
         </div>
       ) : null}
       {documents.length > 0 ? (
-        <ul className="space-y-1">
+        <ul className="min-w-0 space-y-1">
           {documents.map((doc) => (
-            <li key={doc.id}>
+            <li className="min-w-0" key={doc.id}>
               <a
-                className="inline-flex max-w-full items-center gap-2 rounded-md border bg-background px-2 py-1 text-sm hover:bg-muted/50"
+                className="inline-flex min-w-0 max-w-full items-center gap-2 rounded-md border bg-background px-2 py-1 text-sm hover:bg-muted/50"
                 href={doc.url}
                 rel="noopener noreferrer"
                 target="_blank"
               >
                 <FileText className="size-4 shrink-0 text-muted-foreground" />
-                <span className="truncate">{doc.name}</span>
+                <span className="min-w-0 truncate">{doc.name}</span>
                 <span className="shrink-0 text-muted-foreground text-xs">
                   {formatAttachmentSize(doc.size)}
                 </span>

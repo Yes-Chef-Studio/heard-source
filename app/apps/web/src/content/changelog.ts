@@ -25,6 +25,29 @@ export const CHANGE_KIND_LABELS: Record<ChangeKind, string> = {
 
 export const changelog: ChangelogRelease[] = [
   {
+    version: "1.6.1",
+    date: "2026-12-03",
+    title: "Better on phones",
+    changes: [
+      {
+        kind: "fixed",
+        text: "On phones, the whole screenshot is shown so you can mark up any part of it, with the form below it.",
+      },
+      {
+        kind: "improved",
+        text: "Phones and tablets can't record the screen, so the widget now offers a screenshot there instead of a recording button that didn't work.",
+      },
+      {
+        kind: "fixed",
+        text: "Long file names are shortened with an ellipsis instead of stretching the form or the page.",
+      },
+      {
+        kind: "fixed",
+        text: "Reports sent with attachments keep their activity log (steps, console and network).",
+      },
+    ],
+  },
+  {
     version: "1.6.0",
     date: "2026-12-03",
     title: "Attachments, clickable links and a changelog",
